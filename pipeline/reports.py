@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import json
+import threading
 from datetime import datetime
 from .config import StepResult
 from .registry import STAGE_LABELS, tool_display_name
@@ -30,6 +31,118 @@ class BatchReportContext:
     dataset_root: str
     stats_vector_config: StatsVectorConfig
     running_input_file: str = ""
+    job_dir: str = ""
+
+
+_STATS_CACHE_FILENAME = "subject_stats_cache.json"
+_STATS_CACHE_LOCK = threading.Lock()
+
+
+def _stats_cache_path(job_dir: str | Path | None) -> Path | None:
+    raw = str(job_dir or "").strip()
+    if not raw:
+        return None
+    return Path(raw) / _STATS_CACHE_FILENAME
+
+
+def _load_subject_stats_cache(job_dir: str | Path | None) -> dict[str, dict[str, object]]:
+    cache_path = _stats_cache_path(job_dir)
+    if cache_path is None or not cache_path.exists():
+        return {}
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _read_all_subject_feature_files(subject_dir: str | Path) -> dict[str, dict[str, object]]:
+    vectors_dir = Path(subject_dir) / "stats" / "vectors"
+    if not vectors_dir.is_dir():
+        return {}
+    features_by_col: dict[str, dict[str, object]] = {}
+    for tsv_path in sorted(vectors_dir.glob("*_features.tsv")):
+        column = tsv_path.name[:-len("_features.tsv")]
+        by_index: dict[str, str | float] = {}
+        by_feature: dict[str, str | float] = {}
+        try:
+            with open(tsv_path, "r", encoding="utf-8", newline="") as f:
+                for row in csv.DictReader(f, delimiter="\t"):
+                    val = _as_number(row.get("value"))
+                    try:
+                        idx = int(row.get("index", "0")) - 1
+                        if idx >= 0:
+                            by_index[str(idx)] = val
+                    except ValueError:
+                        pass
+                    feat = str(row.get("feature", "") or "")
+                    if feat:
+                        by_feature[feat] = val
+        except OSError:
+            continue
+        features_by_col[column] = {"by_index": by_index, "by_feature": by_feature}
+    return features_by_col
+
+
+def cache_subject_stats(
+    job_dir: str | Path | None,
+    subject_id: str,
+    subject_dir: str | Path,
+    status: str,
+) -> None:
+    """Persist per-subject vector stats into `<job_dir>/subject_stats_cache.json`.
+
+    Allows `write_batch_reports` to produce complete batch CSVs even after
+    lazy-download removes the subject output folder from the server.
+    """
+    cache_path = _stats_cache_path(job_dir)
+    if cache_path is None or not subject_id:
+        return
+    cells = _read_subject_vector_cells(subject_dir)
+    features = _read_all_subject_feature_files(subject_dir)
+    entry = {
+        "status": status,
+        "vector_cells": cells,
+        "features": features,
+    }
+    with _STATS_CACHE_LOCK:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        existing = _load_subject_stats_cache(job_dir)
+        existing[subject_id] = entry
+        tmp_path = cache_path.with_name(f"{cache_path.name}.{threading.get_ident()}.tmp")
+        tmp_path.write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_path, cache_path)
+
+
+def _cached_subject_feature_values(
+    cached_entry: dict[str, object] | None,
+    vector_column: str,
+    expected_count: int,
+    expected_features: list[str] | None = None,
+) -> list[str | float]:
+    values: list[str | float] = ["NA"] * expected_count
+    if not isinstance(cached_entry, dict):
+        return values
+    features_map = cached_entry.get("features")
+    if not isinstance(features_map, dict):
+        return values
+    col_data = features_map.get(vector_column)
+    if not isinstance(col_data, dict):
+        return values
+    if expected_features is not None:
+        by_feature = col_data.get("by_feature")
+        if isinstance(by_feature, dict):
+            for idx, feat in enumerate(expected_features):
+                if idx < expected_count and feat in by_feature:
+                    values[idx] = by_feature[feat]
+        return values
+    by_index = col_data.get("by_index")
+    if isinstance(by_index, dict):
+        for idx in range(expected_count):
+            key = str(idx)
+            if key in by_index:
+                values[idx] = by_index[key]
+    return values
 
 def result_run_status(result: BatchImageResult | None, subject_dir: str | Path | None = None) -> str:
     if result is not None:
@@ -96,9 +209,14 @@ def write_batch_reports(ctx: BatchReportContext) -> None:
     result_by_input = {result.input_file: result for result in ctx.batch_results}
     derived_subject_ids = build_subject_id_map(ctx.input_files, ctx.dataset_root) if ctx.input_files else {}
     vector_features = _requested_vector_feature_map(ctx.stats_vector_config)
+    stats_cache = _load_subject_stats_cache(ctx.job_dir)
 
     for result in ctx.batch_results:
-        for column in _read_subject_vector_cells(result.subject_dir):
+        disk_cells = _read_subject_vector_cells(result.subject_dir)
+        if not disk_cells:
+            cached = stats_cache.get(result.subject_id, {})
+            disk_cells = cached.get("vector_cells") if isinstance(cached.get("vector_cells"), dict) else {}
+        for column in disk_cells:
             vector_features.setdefault(column, [])
 
     vector_columns = list(vector_features.keys())
@@ -116,7 +234,10 @@ def write_batch_reports(ctx: BatchReportContext) -> None:
             or _derive_subject_id(input_file, ctx.dataset_root)
         )
         subject_dir = result.subject_dir if result else str(output_path / subject_id)
+        cached_entry = stats_cache.get(subject_id)
         status = "running" if input_file == ctx.running_input_file else result_run_status(result, subject_dir)
+        if status == "not_started" and isinstance(cached_entry, dict) and cached_entry.get("status"):
+            status = str(cached_entry["status"])
         base = {
             "mri_name": Path(input_file).name,
             "file_path": input_file,
@@ -124,12 +245,25 @@ def write_batch_reports(ctx: BatchReportContext) -> None:
         }
 
         vector_cells = _read_subject_vector_cells(subject_dir)
+        use_cache = False
+        if not vector_cells and isinstance(cached_entry, dict) and isinstance(cached_entry.get("vector_cells"), dict):
+            vector_cells = dict(cached_entry["vector_cells"])
+            use_cache = True
         vector_row = dict(base)
         wide_row = dict(base)
         for column in vector_columns:
             features = vector_features.get(column, [])
             vector_row[column] = vector_cells.get(column) or "NA"
-            feature_values = _read_subject_feature_values(subject_dir, column, len(features), features if "_cat12_" in column else None) if features else []
+            if features:
+                feature_values = _read_subject_feature_values(
+                    subject_dir, column, len(features), features if "_cat12_" in column else None
+                )
+                if (use_cache or not (Path(subject_dir) / "stats" / "vectors" / f"{column}_features.tsv").exists()) and isinstance(cached_entry, dict):
+                    feature_values = _cached_subject_feature_values(
+                        cached_entry, column, len(features), features if "_cat12_" in column else None
+                    )
+            else:
+                feature_values = []
             if "_cat12_" in column and features:
                 vector_row[column] = str(feature_values)
             for feature, value in zip(features, feature_values):

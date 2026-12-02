@@ -56,6 +56,9 @@ class RunRequestInput:
     neuroflow_preset_file: str = ""
     neuroflow_profile_file: str = ""
     batch_timestamp: str = ""
+    lazy_download: bool = False
+    lazy_download_dir: str = ""
+    lazy_download_delete_server: bool = True
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> "RunRequestInput":
@@ -97,6 +100,9 @@ class RunRequestInput:
             neuroflow_preset_file=_neuroflow_config_path(data.get("neuroflow_preset_file")),
             neuroflow_profile_file=_neuroflow_config_path(data.get("neuroflow_profile_file")),
             batch_timestamp=str(data.get("batch_timestamp", "") or ""),
+            lazy_download=_bool_from_data(data.get("lazy_download"), False),
+            lazy_download_dir=str(data.get("lazy_download_dir", "") or ""),
+            lazy_download_delete_server=_bool_from_data(data.get("lazy_download_delete_server"), True),
         )
 
 
@@ -232,6 +238,15 @@ def validate_run_request_input(config: RunRequestInput, *, validate_license: boo
             if raw_path and not Path(raw_path).expanduser().is_file():
                 return [f"NeuroFLOW {label} configuration file does not exist."]
 
+    if is_remote and config.lazy_download:
+        if not config.lazy_download_dir.strip():
+            return ["Choose a local output folder for lazy download."]
+        from pipeline.path_validation import validate_writable_directory
+        try:
+            validate_writable_directory(config.lazy_download_dir.strip())
+        except (OSError, ValueError) as exc:
+            return [f"Lazy download folder is not writable: {exc}"]
+
     # Skip local file existence checks for remote jobs with server-side inputs
     # (files are on the server, not accessible locally). Lazy-upload jobs keep
     # their inputs local, so those still get validated here.
@@ -324,6 +339,9 @@ def _base_request(config: RunRequestInput) -> dict[str, JsonValue]:
         "neuroflow_machine_profile_id": config.neuroflow_machine_profile_id.strip() or "application_default",
         "neuroflow_preset_file": config.neuroflow_preset_file,
         "neuroflow_profile_file": config.neuroflow_profile_file,
+        "lazy_download": bool(config.lazy_download),
+        "lazy_download_dir": config.lazy_download_dir.strip(),
+        "lazy_download_delete_server": bool(config.lazy_download_delete_server),
     }
 
 

@@ -229,6 +229,10 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
         neuroflow_warmup_enabled: Boolean(fv.neuroflowWarmupEnabled),
         neuroflow_preset_file: String(fv.neuroflowPresetFile || ''),
         neuroflow_profile_file: String(fv.neuroflowProfileFile || ''),
+        lazy_download: Boolean(fv.lazyDownload ?? false),
+        lazy_download_dir: String(fv.lazyDownloadDir || ''),
+        lazy_download_delete_server:
+          fv.lazyDownloadDeleteServer !== undefined ? Boolean(fv.lazyDownloadDeleteServer) : true,
         export_config: {
           enabled: Boolean(fv.exportEnabled),
           names: {...((fv.exportCustomNames as Record<string, string>) || {})},
@@ -298,6 +302,10 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
     Boolean(formValues.serverOutputDir?.trim()) &&
     Boolean(formValues.workspace?.trim()) &&
     !isOutputInsideWorkspace(formValues.serverOutputDir || '', formValues.workspace || '', formValues.username);
+  const missingLazyDownloadDir =
+    isServerTarget &&
+    Boolean(formValues.lazyDownload) &&
+    !String(formValues.lazyDownloadDir || '').trim();
 
   const startDisabled =
     starting ||
@@ -306,6 +314,7 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
     missingLocalInput ||
     missingServerInput ||
     missingOutput ||
+    missingLazyDownloadDir ||
     outputOutsideWorkspace ||
     stageViolations.length > 0;
 
@@ -326,6 +335,9 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
     if (missingOutput) {
       return 'Select an output location in Pipeline Configuration';
     }
+    if (missingLazyDownloadDir) {
+      return 'Select a local output folder for Lazy Download in Pipeline Configuration';
+    }
     if (outputOutsideWorkspace) {
       return 'Output location must be inside Workspace directory';
     }
@@ -342,6 +354,7 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
     missingLocalInput,
     missingServerInput,
     missingOutput,
+    missingLazyDownloadDir,
     outputOutsideWorkspace,
     stageViolations.length,
   ]);

@@ -44,6 +44,9 @@ export interface PipelineFormValues {
   exportDefaultFormat?: string;
   exportCustomNames?: Record<string, string>;
   exportCustomFormats?: Record<string, string>;
+  lazyDownload?: boolean;
+  lazyDownloadDir?: string;
+  lazyDownloadDeleteServer?: boolean;
   [key: string]: unknown;
 }
 
@@ -106,6 +109,9 @@ export const DEFAULT_FORM_VALUES: PipelineFormValues = {
   exportDefaultFormat: '.nii.gz',
   exportCustomNames: {},
   exportCustomFormats: {},
+  lazyDownload: false,
+  lazyDownloadDir: '',
+  lazyDownloadDeleteServer: true,
 };
 
 export function buildExportConfig(formValues: PipelineFormValues) {
@@ -178,6 +184,10 @@ export function buildRunConfig(
     neuroflow_machine_profile_id: 'application_default',
     neuroflow_preset_file: String(formValues.neuroflowPresetFile || '').trim(),
     neuroflow_profile_file: String(formValues.neuroflowProfileFile || '').trim(),
+    lazy_download: formValues.runtimeTarget === 'Server' && Boolean(formValues.lazyDownload),
+    lazy_download_dir: formValues.runtimeTarget === 'Server' ? String(formValues.lazyDownloadDir || '').trim() : '',
+    lazy_download_delete_server:
+      formValues.lazyDownloadDeleteServer !== undefined ? Boolean(formValues.lazyDownloadDeleteServer) : true,
   } satisfies PreparedRunRequest;
 }
 

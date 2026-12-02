@@ -1950,6 +1950,72 @@ export function InputOutputSection() {
     }
   };
 
+  const handleBrowseLazyDownloadDir = async () => {
+    try {
+      const selected = await open({directory: true, multiple: false});
+      const path = selectedDialogPath(selected);
+      if (path) {
+        setFormField('lazyDownloadDir', path);
+      }
+    } catch {
+      // dialog cancelled or unavailable
+    }
+  };
+
+  const lazyDownloadBlock = !isLocal ? (
+    <TooltipProvider>
+      <div className="rounded-md border border-cursor-hairline bg-cursor-canvas-soft/40 p-3 grid gap-2">
+        <label className="flex cursor-pointer items-center gap-2">
+          <input
+            id="lazyDownloadToggle"
+            type="checkbox"
+            checked={Boolean(formValues.lazyDownload)}
+            onChange={(e) => setFormField('lazyDownload', e.target.checked)}
+            className="h-4 w-4 accent-cursor-primary cursor-pointer flex-none"
+          />
+          <span className="text-sm font-medium text-cursor-ink">
+            Lazy download outputs to local
+          </span>
+          <InfoTooltip content="Download each subject to local as soon as it finishes on the server." />
+        </label>
+
+        {Boolean(formValues.lazyDownload) && (
+          <div className="grid gap-2 pl-6">
+            <PathField
+              id="lazyDownloadDir"
+              label="Output location (local path)"
+              value={formValues.lazyDownloadDir || ''}
+              placeholder="C:\Users\ADMIN\Outputs\lazy-run"
+              onChange={(v) => setFormField('lazyDownloadDir', v)}
+              onBrowse={handleBrowseLazyDownloadDir}
+              browseLabel="Browse Folder"
+              required
+            />
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                id="lazyDownloadDeleteServer"
+                type="checkbox"
+                checked={formValues.lazyDownloadDeleteServer !== false}
+                onChange={(e) => setFormField('lazyDownloadDeleteServer', e.target.checked)}
+                className="h-4 w-4 accent-cursor-primary cursor-pointer flex-none"
+              />
+              <span className="text-sm font-medium text-cursor-ink">
+                Delete subject data on server after download
+              </span>
+              <InfoTooltip
+                content={
+                  inputSource === 'Local'
+                    ? 'Deletes subject output and staged input on server once verified locally.'
+                    : 'Deletes subject output on server once verified locally. Original server input is kept.'
+                }
+              />
+            </label>
+          </div>
+        )}
+      </div>
+    </TooltipProvider>
+  ) : null;
+
   return (
     <>
       <Panel icon={<FolderInput className="h-4 w-4 text-cursor-primary" />} title="Input & Output" className="min-w-0">
@@ -2095,6 +2161,7 @@ export function InputOutputSection() {
                   </div>
                 </Alert>
               )}
+              {lazyDownloadBlock}
             </div>
           )}
 
@@ -2215,6 +2282,7 @@ export function InputOutputSection() {
                   </div>
                 </Alert>
               )}
+              {lazyDownloadBlock}
             </div>
           )}
 

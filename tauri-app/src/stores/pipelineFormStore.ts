@@ -195,6 +195,10 @@ export const usePipelineFormStore = create<PipelineFormState>((set) => ({
       nextFormValues.neuroflowProfileFile = pipelineMode === 'Custom'
         ? String(workspace.neuroflow_profile_file || '')
         : neuroflowFiles.profile;
+      nextFormValues.lazyDownload = Boolean(workspace.lazy_download ?? false);
+      nextFormValues.lazyDownloadDir = String(workspace.lazy_download_dir || '');
+      nextFormValues.lazyDownloadDeleteServer =
+        workspace.lazy_download_delete_server !== undefined ? Boolean(workspace.lazy_download_delete_server) : true;
       if (Object.keys(workspaceTools).length > 0) {
         for (const [stage, toolKey] of Object.entries(workspaceTools)) {
           (nextFormValues as Record<string, unknown>)[`stage_${stage}`] = String(toolKey);

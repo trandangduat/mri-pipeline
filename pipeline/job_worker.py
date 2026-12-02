@@ -18,7 +18,7 @@ from .presets import (
     infer_pipeline_mode_from_tools,
     normalize_stats_vector_config_for_pipeline_mode,
 )
-from .reports import BatchReportContext, write_batch_reports
+from .reports import BatchReportContext, cache_subject_stats, write_batch_reports
 from .runner import run_batch_pipeline, run_pipeline
 
 
@@ -228,6 +228,12 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
             for step in result.steps
         ]
 
+        status_val = "success" if result.success else ("stopped" if is_stopped else "failed")
+        try:
+            cache_status = "completed" if result.success else ("interrupted" if is_stopped else "failed")
+            cache_subject_stats(job_dir, result.subject_id, result.subject_dir, cache_status)
+        except Exception:
+            pass
         _emit_event(
             job_dir,
             "image_done",
@@ -238,12 +244,11 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
             duration_sec=result.duration_sec,
             idx=idx,
             total=total,
-            status="success" if result.success else ("stopped" if is_stopped else "failed"),
+            status=status_val,
             log_text="\n".join(
                 [f"[{step.stage}] {step.tool} - {_step_tag(step)} ({step.duration_sec:.1f}s)" for step in result.steps]
             ),
         )
-        status_val = "success" if result.success else ("stopped" if is_stopped else "failed")
         image_states[result.input_file] = status_val
         total_images[0] = max(total_images[0], total)
         _save_job_summary(job_dir, total_images[0], image_states, "running")
@@ -397,6 +402,7 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
                 subject_id_map={input_file: subject_id},
                 dataset_root=dataset_root,
                 stats_vector_config=stats_vector_config,
+                job_dir=str(job_dir),
             )
         )
         image_done_cb(image_result, 1, 1)

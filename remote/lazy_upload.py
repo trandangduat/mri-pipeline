@@ -20,6 +20,7 @@ from .ssh_client import RemoteSSHClient
 
 UPLOAD_POLL_INTERVAL_SEC = 2.0
 PROGRESS_THROTTLE_SEC = 0.25
+HEARTBEAT_INTERVAL_SEC = 30.0
 
 TERMINAL_STATES = {"ready", "failed", "cancelled"}
 
@@ -91,12 +92,16 @@ class LazyUploadOrchestrator:
     def _run(self) -> None:
         offset = 0
         last_progress = 0.0
+        last_heartbeat = 0.0
         try:
             while not self._cancel_event.is_set():
                 now = time.monotonic()
                 if now - last_progress >= PROGRESS_THROTTLE_SEC:
                     last_progress = now
                     self._drain_finished()
+                if self._pending_count() > 0 and (now - last_heartbeat >= HEARTBEAT_INTERVAL_SEC):
+                    last_heartbeat = now
+                    self._touch_heartbeat()
                 events, offset = self._read_events(offset)
                 for event in events:
                     if self._cancel_event.is_set():
@@ -109,10 +114,33 @@ class LazyUploadOrchestrator:
                         return
                 pending = self._pending_count()
                 if pending == 0 and self._all_scheduled() and self.is_terminal():
+                    self._mark_all_uploads_done()
                     return
                 time.sleep(UPLOAD_POLL_INTERVAL_SEC)
         finally:
             self._done_event.set()
+
+    def _touch_heartbeat(self) -> None:
+        touch_fn = getattr(self._runner, "touch_client_heartbeat", None)
+        if not callable(touch_fn):
+            return
+        try:
+            touch_fn()
+        except Exception as exc:
+            self.on_log(f"Lazy upload heartbeat failed: {exc}")
+
+    def _mark_all_uploads_done(self) -> None:
+        with self._lock:
+            all_ready = bool(self._state) and all(entry.get("state") == "ready" for entry in self._state.values())
+        if not all_ready:
+            return
+        mark_fn = getattr(self._runner, "mark_all_uploads_done", None)
+        if not callable(mark_fn):
+            return
+        try:
+            mark_fn()
+        except Exception as exc:
+            self.on_log(f"Lazy upload done marker failed: {exc}")
 
     def _read_events(self, offset: int) -> tuple[list[dict], int]:
         try:

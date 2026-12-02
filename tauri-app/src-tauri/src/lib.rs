@@ -396,7 +396,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::CloseRequested { .. }) {
+            if matches!(event, WindowEvent::Destroyed) {
                 window.state::<BackendSidecar>().shutdown();
             }
         })

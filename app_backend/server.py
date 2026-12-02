@@ -166,6 +166,9 @@ class AppBackendRequestHandler(BaseHTTPRequestHandler):
         if path == "/atlases/status":
             self._write_json(HTTPStatus.OK, {"ok": True, "packs": self._atlases().list_packs()})
             return
+        if path == "/remote/transfers/active":
+            self._write_json(HTTPStatus.OK, self._remote_jobs().active_transfers())
+            return
         self._write_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
 
     def _handle_post(self) -> None:
@@ -294,6 +297,15 @@ class AppBackendRequestHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/remote/jobs/upload/stage":
             self._write_json(HTTPStatus.OK, self._remote_jobs().upload_stage(payload))
+            return
+        if self.path == "/remote/jobs/lazy-download/state":
+            self._write_json(HTTPStatus.OK, self._remote_jobs().lazy_download_state(payload))
+            return
+        if self.path == "/remote/jobs/lazy-download/retry":
+            self._write_json(HTTPStatus.OK, self._remote_jobs().lazy_download_retry(payload))
+            return
+        if self.path == "/remote/jobs/lazy-download/cancel":
+            self._write_json(HTTPStatus.OK, self._remote_jobs().lazy_download_cancel(payload))
             return
         if self.path == "/remote/jobs/start/stream":
             self._handle_remote_start_stream(payload)

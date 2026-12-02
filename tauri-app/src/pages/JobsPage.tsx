@@ -1,9 +1,11 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {useParams, useNavigate} from 'react-router';
 import {
+  AlertTriangle,
   ArrowLeft,
   BrainCircuit,
   Check,
+  CheckCircle2,
   ChevronRight,
   Clock,
   Copy,
@@ -15,6 +17,7 @@ import {
   List,
   Loader2,
   RefreshCw,
+  RotateCw,
   Search,
   Server,
   SlidersHorizontal,
@@ -81,6 +84,11 @@ import {ModalPortal} from '../components/ModalPortal';
 import {OperatorConsoleLog} from '../components/OperatorConsoleLog';
 import {ConfirmDialog} from '../components/ConfirmDialog';
 import {LazyUploadProgress} from '../components/LazyUploadProgress';
+import {
+  LazyDownloadProgress,
+  type LazyDownloadState,
+  type SubjectDownloadEntry,
+} from '../components/LazyDownloadProgress';
 import type {DownloadStep} from '../components/DownloadOutputsDialog';
 import {BackendClient, DEFAULT_BACKEND_URL} from '../api/client';
 
@@ -717,6 +725,41 @@ export function JobsPage() {
   const [downloadFinalPath, setDownloadFinalPath] = useState<string | undefined>(undefined);
   const [downloadError, setDownloadError] = useState<string | undefined>(undefined);
   const [downloadRunning, setDownloadRunning] = useState(false);
+  const [lazyDownloadActive, setLazyDownloadActive] = useState(false);
+  const [lazyDownloadState, setLazyDownloadState] = useState<LazyDownloadState | null>(null);
+  const [retryingDownloadSubject, setRetryingDownloadSubject] = useState<string | null>(null);
+
+  const lazyDownloadBySubject = React.useMemo(() => {
+    const map = new Map<string, SubjectDownloadEntry>();
+    if (lazyDownloadState?.subjects) {
+      for (const entry of lazyDownloadState.subjects) {
+        map.set(entry.subject, entry);
+      }
+    }
+    return map;
+  }, [lazyDownloadState]);
+
+  const handleRetryLazyDownload = useCallback(
+    async (subjectId: string, jobId: string, remoteJobDir: string) => {
+      if (!jobId && !remoteJobDir) return;
+      setRetryingDownloadSubject(subjectId);
+      try {
+        const client = new BackendClient();
+        const payload = buildRemotePayload(usePipelineFormStore.getState().formValues);
+        await client.retryLazyDownload({
+          ...payload,
+          job_id: jobId,
+          remote_job_dir: remoteJobDir,
+          subject_id: subjectId,
+        });
+      } catch {
+        // poll will reflect current status
+      } finally {
+        setRetryingDownloadSubject(null);
+      }
+    },
+    [],
+  );
   const downloadAbortRef = useRef<AbortController | null>(null);
   const downloadPayloadRef = useRef<Record<string, unknown> | null>(null);
   // Sliding-window samples for files/sec + ETA (client-side; the stream only
@@ -1948,6 +1991,144 @@ export function JobsPage() {
   const stopBlockedReason = actionBlockedReason(isServerJob);
   const serverDownloadBlockedReason = isServerJob ? actionBlockedReason(true) : null;
 
+  const renderSubjectDownloadStrip = (dlEntry: SubjectDownloadEntry | undefined, compact = false) => {
+    if (!dlEntry) return null;
+    const isDone = dlEntry.state === 'done';
+    const isFailed = dlEntry.state === 'failed' || dlEntry.state === 'cancelled';
+    const isCleaning = dlEntry.state === 'cleaning';
+    const isSkipped = dlEntry.state === 'skipped';
+    const isPending = dlEntry.state === 'pending';
+    const pct = Math.round(isDone || isCleaning ? 100 : dlEntry.pct || 0);
+
+    if (compact) {
+      if (isDone) {
+        return (
+          <span
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+              dlEntry.warning
+                ? 'bg-cursor-semantic-warning/10 text-cursor-semantic-warning'
+                : 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
+            }`}
+            title={dlEntry.warning || (dlEntry.cleaned ? 'Saved locally & cleaned on server' : 'Saved locally')}
+          >
+            {dlEntry.warning ? <AlertTriangle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+            <span>{dlEntry.cleaned ? 'Saved & cleaned' : 'Saved locally'}</span>
+          </span>
+        );
+      }
+      if (isFailed) {
+        return (
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-flex items-center gap-1 rounded bg-cursor-semantic-error/10 px-1.5 py-0.5 text-[11px] font-medium text-cursor-semantic-error"
+              title={dlEntry.error || 'Download failed'}
+            >
+              <AlertTriangle className="h-3 w-3" />
+              <span>Download failed</span>
+            </span>
+            <button
+              type="button"
+              disabled={retryingDownloadSubject === dlEntry.subject}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleRetryLazyDownload(
+                  dlEntry.subject,
+                  String(job?.job_id || ''),
+                  String(job?.remote_job_dir || job?.job_dir || ''),
+                );
+              }}
+              className="inline-flex items-center gap-1 rounded border border-cursor-hairline bg-cursor-surface-card px-1.5 py-0.5 text-[11px] font-medium text-cursor-ink hover:bg-cursor-canvas-soft disabled:opacity-50"
+            >
+              <RotateCw className={`h-2.5 w-2.5 ${retryingDownloadSubject === dlEntry.subject ? 'animate-spin' : ''}`} />
+              <span>Retry</span>
+            </button>
+          </span>
+        );
+      }
+      if (isSkipped) {
+        return (
+          <span className="rounded bg-cursor-canvas-soft px-1.5 py-0.5 text-[11px] text-cursor-muted">
+            Skipped
+          </span>
+        );
+      }
+      return (
+        <span className="inline-flex items-center gap-1 rounded bg-cursor-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-cursor-primary tabular-nums">
+          <Download className="h-3 w-3" />
+          <span>{isCleaning ? 'Cleaning...' : isPending ? 'Queued' : `${pct}%`}</span>
+        </span>
+      );
+    }
+
+    if (isDone) {
+      return (
+        <div
+          className={`mt-2.5 -mx-3.5 -mb-3.5 flex items-center justify-center gap-1.5 border-t border-cursor-hairline-soft px-3 py-2 text-xs font-medium ${
+            dlEntry.warning
+              ? 'bg-cursor-semantic-warning/10 text-cursor-semantic-warning'
+              : 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
+          }`}
+          title={dlEntry.warning || (dlEntry.cleaned ? 'Saved locally & cleaned on server' : 'Saved locally')}
+        >
+          {dlEntry.warning ? <AlertTriangle className="h-3.5 w-3.5 flex-none" /> : <CheckCircle2 className="h-3.5 w-3.5 flex-none" />}
+          <span>{dlEntry.cleaned ? 'Saved & cleaned' : 'Saved locally'}</span>
+        </div>
+      );
+    }
+
+    if (isFailed) {
+      return (
+        <div
+          className="mt-2.5 -mx-3.5 -mb-3.5 flex items-center justify-between gap-2 border-t border-cursor-semantic-error/20 bg-cursor-semantic-error/10 px-3 py-1.5 text-xs font-medium text-cursor-semantic-error"
+          title={dlEntry.error || 'Download failed'}
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+            <AlertTriangle className="h-3.5 w-3.5 flex-none" />
+            <span className="truncate">Download failed</span>
+          </span>
+          <button
+            type="button"
+            disabled={retryingDownloadSubject === dlEntry.subject}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleRetryLazyDownload(
+                dlEntry.subject,
+                String(job?.job_id || ''),
+                String(job?.remote_job_dir || job?.job_dir || ''),
+              );
+            }}
+            className="inline-flex items-center gap-1 rounded border border-cursor-hairline bg-cursor-surface-card px-2 py-0.5 text-[11px] font-medium text-cursor-ink hover:bg-cursor-canvas-soft flex-none disabled:opacity-50"
+          >
+            <RotateCw className={`h-3 w-3 ${retryingDownloadSubject === dlEntry.subject ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
+          </button>
+        </div>
+      );
+    }
+
+    if (isSkipped) {
+      return (
+        <div className="mt-2.5 -mx-3.5 -mb-3.5 flex items-center justify-center gap-1.5 border-t border-cursor-hairline-soft bg-cursor-canvas-soft px-3 py-2 text-xs text-cursor-muted">
+          <span>Skipped (failed on server)</span>
+        </div>
+      );
+    }
+
+    return (
+      <div className="mt-2.5 -mx-3.5 -mb-3.5 border-t border-cursor-hairline-soft bg-cursor-primary/5">
+        <div className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-cursor-primary">
+          <Download className="h-3.5 w-3.5 flex-none" />
+          <span>
+            {isCleaning ? 'Cleaning server...' : isPending ? 'Queued for download' : `Downloading... ${pct}%`}
+          </span>
+        </div>
+        <div className="h-[3px] w-full bg-cursor-primary/15">
+          <div className="h-full bg-cursor-primary transition-all" style={{width: `${pct}%`}} />
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-4 overflow-hidden text-cursor-ink p-6">
       {/* 0. Top Bar: Back Button + Status Badge + Job Title */}
@@ -2025,6 +2206,16 @@ export function JobsPage() {
             <LazyUploadProgress
               jobId={String(job?.job_id || '')}
               remoteJobDir={String(job?.remote_job_dir || job?.job_dir || '')}
+            />
+          )}
+
+          {/* Lazy download progress (Server target) */}
+          {String(job?.target) === 'Server' && (
+            <LazyDownloadProgress
+              jobId={String(job?.job_id || '')}
+              remoteJobDir={String(job?.remote_job_dir || job?.job_dir || '')}
+              onActiveChange={setLazyDownloadActive}
+              onStateChange={setLazyDownloadState}
             />
           )}
 
@@ -2285,11 +2476,16 @@ export function JobsPage() {
                 <Button
                   variant="default"
                   onClick={handleDownloadClick}
-                  disabled={downloadRunning || serverDownloadBlockedReason !== null}
-                  title={serverDownloadBlockedReason || undefined}
-                  className="w-full h-8 bg-cursor-primary hover:bg-cursor-primary-active text-white font-medium text-xs shadow-none cursor-pointer"
+                  disabled={downloadRunning || lazyDownloadActive || serverDownloadBlockedReason !== null}
+                  title={
+                    lazyDownloadActive
+                      ? 'Lazy download is actively downloading outputs for this job'
+                      : serverDownloadBlockedReason || undefined
+                  }
+                  className="w-full h-8 bg-cursor-primary hover:bg-cursor-primary-active text-white font-medium text-xs shadow-none cursor-pointer disabled:bg-cursor-canvas-soft disabled:text-cursor-muted disabled:border disabled:border-cursor-hairline"
                 >
-                  <Download className="h-3.5 w-3.5 mr-1.5" /> Download Outputs
+                  <Download className="h-3.5 w-3.5 mr-1.5" />{' '}
+                  {lazyDownloadActive ? 'Auto-downloading...' : 'Download Outputs'}
                 </Button>
               ) : !isTerminal ? (
                 <Button
@@ -2350,11 +2546,16 @@ export function JobsPage() {
                 <Button
                   variant="ghost"
                   onClick={handleDownloadClick}
-                  disabled={!job || !isTerminal || downloadRunning || serverDownloadBlockedReason !== null}
-                  title={serverDownloadBlockedReason || undefined}
+                  disabled={!job || !isTerminal || downloadRunning || lazyDownloadActive || serverDownloadBlockedReason !== null}
+                  title={
+                    lazyDownloadActive
+                      ? 'Lazy download is actively downloading outputs for this job'
+                      : serverDownloadBlockedReason || undefined
+                  }
                   className="w-full h-8 border-cursor-hairline text-cursor-body bg-cursor-surface-card hover:bg-cursor-canvas-soft font-medium text-xs cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5 mr-1.5" /> Download Outputs
+                  <Download className="h-3.5 w-3.5 mr-1.5" />{' '}
+                  {lazyDownloadActive ? 'Auto-downloading...' : 'Download Outputs'}
                 </Button>
               ) : null}
             </div>
@@ -2595,11 +2796,18 @@ export function JobsPage() {
                               : 'text-cursor-muted font-medium';
 
                     return (
-                      <button
+                      <div
                         key={img.input_file}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setActiveModalSubjectFile(img.input_file)}
-                        className="group flex cursor-pointer flex-col justify-between rounded-lg border border-cursor-hairline bg-cursor-surface-card p-3.5 text-left hover:border-cursor-primary hover:bg-cursor-canvas-soft hover:shadow-xs focus:outline-none focus:ring-1 focus:ring-cursor-primary/30 min-h-[100px]"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveModalSubjectFile(img.input_file);
+                          }
+                        }}
+                        className="group flex cursor-pointer flex-col justify-between overflow-hidden rounded-lg border border-cursor-hairline bg-cursor-surface-card p-3.5 text-left hover:border-cursor-primary hover:bg-cursor-canvas-soft hover:shadow-xs focus:outline-none focus:ring-1 focus:ring-cursor-primary/30 min-h-[100px]"
                       >
                         {/* Card Header: Index Text & Status Badge */}
                         <div className="flex items-center justify-between gap-2 min-w-0">
@@ -2638,7 +2846,9 @@ export function JobsPage() {
                           </div>
                           <ChevronRight className="h-3.5 w-3.5 text-cursor-muted group-hover:text-cursor-primary flex-none ml-1" />
                         </div>
-                      </button>
+
+                        {renderSubjectDownloadStrip(lazyDownloadBySubject.get(img.subject_id))}
+                      </div>
                     );
                   });
                 })()}
@@ -2701,10 +2911,17 @@ export function JobsPage() {
                               : 'text-cursor-muted font-medium';
 
                     return (
-                      <button
+                      <div
                         key={img.input_file}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setActiveModalSubjectFile(img.input_file)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveModalSubjectFile(img.input_file);
+                          }
+                        }}
                         className="group flex items-center gap-3 cursor-pointer rounded-md border border-cursor-hairline bg-cursor-surface-card px-3 py-2 text-left hover:border-cursor-hairline-strong hover:bg-cursor-canvas-soft focus:outline-none focus:ring-1 focus:ring-cursor-primary/30"
                       >
                         <span className="text-xs font-semibold text-cursor-muted flex-none w-10">
@@ -2716,6 +2933,7 @@ export function JobsPage() {
                           </span>
                         </div>
                         <div className="flex items-center gap-4 flex-none">
+                          {renderSubjectDownloadStrip(lazyDownloadBySubject.get(img.subject_id), true)}
                           <div className="flex items-center gap-1.5">
                             <span className="text-3xs uppercase tracking-[0.06em] text-cursor-muted font-medium">Started:</span>
                             <span
@@ -2741,7 +2959,7 @@ export function JobsPage() {
                             {img.status === 'success' ? 'SUCCESS' : (img.status === 'stopped' || (img.status as string) === 'interrupted') ? 'STOPPED' : img.status.toUpperCase()}
                           </Badge>
                         </div>
-                      </button>
+                      </div>
                     );
                   });
                 })()}

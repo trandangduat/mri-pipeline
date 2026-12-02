@@ -218,6 +218,90 @@ export class BackendClient {
     return genericResponseSchema.parse(await this.post('/remote/jobs/upload/cancel', {...payload}));
   }
 
+  async fetchLazyDownloadState(
+    payload: RemotePayload & {job_id?: string; remote_job_dir?: string},
+  ): Promise<{
+    ok: boolean;
+    job_id?: string;
+    remote_job_dir?: string;
+    local_output_dir?: string;
+    delete_on_server?: boolean;
+    delete_staged_input?: boolean;
+    active?: boolean;
+    terminal?: boolean;
+    job_finished?: boolean;
+    batch_reports_downloaded?: boolean;
+    reports_warning?: string;
+    done_count?: number;
+    failed_count?: number;
+    skipped_count?: number;
+    total_count?: number;
+    subjects?: Array<{
+      subject: string;
+      state: string;
+      pct: number;
+      cleaned: boolean;
+      warning?: string;
+      error?: string;
+    }>;
+    error?: string;
+  }> {
+    return (await this.post('/remote/jobs/lazy-download/state', {...payload})) as {
+      ok: boolean;
+      job_id?: string;
+      remote_job_dir?: string;
+      local_output_dir?: string;
+      delete_on_server?: boolean;
+      delete_staged_input?: boolean;
+      active?: boolean;
+      terminal?: boolean;
+      job_finished?: boolean;
+      batch_reports_downloaded?: boolean;
+      reports_warning?: string;
+      done_count?: number;
+      failed_count?: number;
+      skipped_count?: number;
+      total_count?: number;
+      subjects?: Array<{
+        subject: string;
+        state: string;
+        pct: number;
+        cleaned: boolean;
+        warning?: string;
+        error?: string;
+      }>;
+      error?: string;
+    };
+  }
+
+  async retryLazyDownload(
+    payload: RemotePayload & {job_id?: string; remote_job_dir?: string; subject_id?: string},
+  ): Promise<GenericResponse & {retried?: string[]}> {
+    return genericResponseSchema.passthrough().parse(await this.post('/remote/jobs/lazy-download/retry', {...payload})) as GenericResponse & {retried?: string[]};
+  }
+
+  async cancelLazyDownload(
+    payload: RemotePayload & {job_id?: string; remote_job_dir?: string},
+  ): Promise<GenericResponse> {
+    return genericResponseSchema.parse(await this.post('/remote/jobs/lazy-download/cancel', {...payload}));
+  }
+
+  async fetchActiveTransfers(): Promise<{
+    ok: boolean;
+    active_uploads: number;
+    active_downloads: number;
+    upload_jobs: string[];
+    download_jobs: string[];
+  }> {
+    return (await this.get('/remote/transfers/active')) as {
+      ok: boolean;
+      active_uploads: number;
+      active_downloads: number;
+      upload_jobs: string[];
+      download_jobs: string[];
+    };
+  }
+
   async uploadStage(
     payload: RemotePayload & {local_path?: string; local_paths?: string[]; remote_path: string},
   ): Promise<GenericResponse & {local_path?: string; local_paths?: string[]; remote_path?: string; uploaded_count?: number}> {

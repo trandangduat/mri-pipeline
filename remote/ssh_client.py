@@ -869,6 +869,25 @@ class RemoteSSHClient:
         self.sftp.get(remote_file, str(local_path))
         return True
 
+    def download_file_with_progress(
+        self,
+        remote_file: str,
+        local_file: str | Path,
+        callback=None,
+    ) -> None:
+        remote_file = self.expand_path(remote_file)
+        local_path = Path(local_file)
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.sftp.get(remote_file, str(local_path), callback=callback)
+        except OSError as exc:
+            user_info = f" as user '{self.config.username}'" if self.config.username else ""
+            if "Permission denied" in str(exc) or getattr(exc, "errno", None) == 13:
+                raise PermissionError(
+                    f"Permission denied downloading '{remote_file}' to '{local_path}'{user_info}."
+                ) from exc
+            raise OSError(f"Failed downloading '{remote_file}' to '{local_path}': {exc}") from exc
+
     def _download_dir_recursive(self, remote_dir: str, local_dir: Path) -> None:
         local_dir.mkdir(parents=True, exist_ok=True)
         for item in self.sftp.listdir_attr(remote_dir):

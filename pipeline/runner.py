@@ -833,7 +833,7 @@ def run_batch_pipeline(
     benchmark_config.setdefault("input_file_count", total)
     report_stats_config = stats_vector_config or StatsVectorConfig()
     current_input_file = ""
-    ctx = BatchReportContext(output_dir=output_dir, input_files=input_files, batch_results=batch_results, subject_id_map=subject_id_map, dataset_root=dataset_root, stats_vector_config=report_stats_config, running_input_file=current_input_file)
+    ctx = BatchReportContext(output_dir=output_dir, input_files=input_files, batch_results=batch_results, subject_id_map=subject_id_map, dataset_root=dataset_root, stats_vector_config=report_stats_config, running_input_file=current_input_file, job_dir=str(console_job_dir or ""))
     write_batch_reports(ctx)
 
     for idx, input_file in enumerate(input_files, start=1):
@@ -851,7 +851,7 @@ def run_batch_pipeline(
             on_image_start(input_file, idx, total)
         if on_progress:
             on_progress("batch", "running", (idx - 1) / total if total else 0, f"Starting image {idx}/{total}: {input_file}")
-        ctx = BatchReportContext(output_dir=output_dir, input_files=input_files, batch_results=batch_results, subject_id_map=subject_id_map, dataset_root=dataset_root, stats_vector_config=report_stats_config, running_input_file=input_file if 'input_file' in locals() else '')
+        ctx = BatchReportContext(output_dir=output_dir, input_files=input_files, batch_results=batch_results, subject_id_map=subject_id_map, dataset_root=dataset_root, stats_vector_config=report_stats_config, running_input_file=input_file if 'input_file' in locals() else '', job_dir=str(console_job_dir or ""))
         write_batch_reports(ctx)
 
         try:
@@ -884,7 +884,7 @@ def run_batch_pipeline(
 
         image_result = BatchImageResult(input_file=input_file, subject_id=subject_id, subject_dir=subject_dir, success=success, duration_sec=time.time() - started_at, steps=steps, error=error)
         batch_results.append(image_result)
-        ctx = BatchReportContext(output_dir=output_dir, input_files=input_files, batch_results=batch_results, subject_id_map=subject_id_map, dataset_root=dataset_root, stats_vector_config=report_stats_config, running_input_file=input_file if 'input_file' in locals() else '')
+        ctx = BatchReportContext(output_dir=output_dir, input_files=input_files, batch_results=batch_results, subject_id_map=subject_id_map, dataset_root=dataset_root, stats_vector_config=report_stats_config, running_input_file=input_file if 'input_file' in locals() else '', job_dir=str(console_job_dir or ""))
         write_batch_reports(ctx)
         if on_image_done:
             on_image_done(image_result, idx, total)
