@@ -1,6 +1,6 @@
 import React, {useState, useMemo} from 'react';
 import {SlidersHorizontal, ChevronDown, RotateCcw, X} from 'lucide-react';
-import {BADGE, inputCls} from './ui';
+import {BADGE, inputCls} from '../lib/uiTokens';
 import type {AppMetadata} from '../types/backend';
 import type {PipelineFormValues} from '../api/runConfig';
 import {selectedToolsFromForm} from '../api/runConfig';
@@ -160,13 +160,13 @@ export function ExportNamingSection({
       {exportEnabled && (
         <>
           {/* Compact Collapsible Header Bar */}
-          <button
-            type="button"
-            onClick={() => setIsOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between px-3 py-2 text-left text-cursor-ink transition-colors hover:bg-cursor-canvas-soft/50 border-t border-cursor-hairline"
-            aria-expanded={isOpen}
-          >
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="flex w-full items-center justify-between border-t border-cursor-hairline px-3 py-2 transition-colors hover:bg-cursor-canvas-soft/50">
+            <button
+              type="button"
+              onClick={() => setIsOpen((prev) => !prev)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left text-cursor-ink"
+              aria-expanded={isOpen}
+            >
               <SlidersHorizontal className="h-3.5 w-3.5 text-cursor-primary flex-shrink-0" />
               <span className="text-xs font-medium text-cursor-ink">
                 Output filenames
@@ -176,32 +176,32 @@ export function ExportNamingSection({
               ) : (
                 <span className={`${BADGE.base} ${BADGE.neutral} ml-1`}>Default</span>
               )}
-            </div>
+            </button>
 
             <div className="flex items-center gap-2">
               {customNamesCount > 0 && (
-                <span
-                  role="button"
-                  tabIndex={0}
+                <button
+                  type="button"
                   onClick={handleResetDefaults}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.stopPropagation();
-                      handleResetDefaults(e as unknown as React.MouseEvent);
-                    }
-                  }}
                   className="inline-flex items-center gap-1 text-2xs text-cursor-muted hover:text-cursor-primary px-1.5 py-0.5 rounded cursor-pointer transition-colors"
                   title="Reset all names to default"
                 >
                   <RotateCcw className="h-2.5 w-2.5" />
                   Reset
-                </span>
+                </button>
               )}
-              <ChevronDown
-                className={`h-3.5 w-3.5 text-cursor-muted transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-              />
+              <button
+                type="button"
+                aria-label={isOpen ? 'Collapse output filenames' : 'Expand output filenames'}
+                onClick={() => setIsOpen((prev) => !prev)}
+                className="inline-flex items-center justify-center rounded p-0.5 text-cursor-muted hover:text-cursor-ink"
+              >
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
             </div>
-          </button>
+          </div>
 
           {/* Expanded Compact Naming Table */}
           {isOpen && (

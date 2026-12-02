@@ -5,12 +5,17 @@ import {
   ShieldCheck,
   ServerCog,
   Loader2,
+  Info,
 } from 'lucide-react';
 import {open} from '@tauri-apps/plugin-dialog';
 import {toast} from 'sonner';
-import {Panel, Button, Alert, CustomSelect, inputCls, labelCls} from './ui';
+import {Tooltip, TooltipTrigger, TooltipContent, TooltipProvider} from '@/components/ui/tooltip';
+import {Panel, Button, Alert, CustomSelect} from './ui';
+import {inputCls, labelCls} from '../lib/uiTokens';
 import {ConfirmDialog} from './ConfirmDialog';
+import {ServerBrowserModal} from './ServerBrowserModal';
 import {formatBytes} from '../lib/format';
+import {defaultOutputForWorkspace} from '../lib/serverPaths';
 import {runtimeWarnings, runtimeLimitErrors, currentTargetHardware, sanitizeBoundedIntText, clampBoundedIntValue, safeLimitMark, cpuThreadCapForTarget, reclampCpuThreadsForTarget, reclampRamPercentForTarget, RAM_PERCENT_MAX, RAM_PERCENT_MIN, DEFAULT_CPU_THREADS} from '../lib/runtime';
 import {useEnvironment} from '../query/useEnvironment';
 import {usePipelineFormStore} from '../stores/pipelineFormStore';
@@ -72,6 +77,7 @@ export function RuntimeSection() {
 
   const [hostKeyApproval, setHostKeyApproval] = useState<SshHostKeyInfo | null>(null);
   const [trustingHostKey, setTrustingHostKey] = useState(false);
+  const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
 
   function renderRemoteResult(result: {
     ok?: boolean | undefined;
@@ -371,7 +377,7 @@ export function RuntimeSection() {
               <span>GPU acceleration</span>
               <span className="text-2xs font-normal text-cursor-muted">
                 {hardware.gpus.map((gpu, index) => (
-                  <span key={index}>
+                  <span key={`${gpu.name || 'gpu'}-${gpu.total_memory_mib ?? 'mem'}-${gpu.free_memory_mib ?? 'free'}`}>
                     {gpu.name || `GPU ${index + 1}`}
                     {' — '}
                     {formatBytes((gpu.total_memory_mib || 0) * 1024 * 1024)} VRAM
@@ -400,8 +406,8 @@ export function RuntimeSection() {
           <Alert severity="error" size="sm">
             {limitErrors.length > 1 ? (
               <ul className="m-0 list-disc space-y-1 pl-4 text-sm">
-                {limitErrors.map((error, index) => (
-                  <li key={index}>{error}</li>
+                {limitErrors.map((error) => (
+                  <li key={error}>{error}</li>
                 ))}
               </ul>
             ) : (
@@ -417,8 +423,8 @@ export function RuntimeSection() {
           <Alert severity="warning" size="sm">
             {warnings.length > 1 ? (
               <ul className="m-0 list-disc space-y-1 pl-4 text-sm">
-                {warnings.map((warning, index) => (
-                  <li key={index}>{warning}</li>
+                {warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
                 ))}
               </ul>
             ) : (
@@ -497,14 +503,44 @@ export function RuntimeSection() {
               <span className="flex min-h-4 items-center gap-1">
                 <span>Workspace directory</span>
                 <span className="text-cursor-semantic-error font-medium" title="Required">*</span>
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger
+                      type="button"
+                      aria-label="Workspace directory info"
+                      className="inline-flex items-center justify-center text-cursor-muted hover:text-cursor-ink transition-colors cursor-help p-0.5"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                    >
+                      <Info className="h-3 w-3" />
+                    </TooltipTrigger>
+                    <TooltipContent side="top" align="center" className="max-w-xs text-xs leading-relaxed font-normal">
+                      Parent folder on server for jobs &amp; outputs (Output location must be inside this folder).
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
               </span>
-              <input
-                name="workspace"
-                placeholder="~/neuroflow-workspace"
-                value={formValues.workspace || ''}
-                onChange={(e) => setFormField('workspace', e.target.value)}
-                className={`${inputCls} ${!formValues.workspace?.trim() ? 'border-cursor-semantic-error focus:border-cursor-semantic-error' : ''}`}
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  name="workspace"
+                  placeholder="~/mri-remote-jobs"
+                  value={formValues.workspace || ''}
+                  readOnly
+                  className={`${inputCls} bg-cursor-canvas-soft text-cursor-muted ${!formValues.workspace?.trim() ? 'border-cursor-semantic-error focus:border-cursor-semantic-error' : ''}`}
+                />
+                <Button
+                  variant="ghost"
+                  icon={<FolderOpen className="h-3.5 w-3.5" />}
+                  onClick={() => setWorkspaceModalOpen(true)}
+                  disabled={!remoteResult.connected}
+                  aria-label="Browse workspace directory"
+                  title={remoteResult.connected ? 'Browse workspace directory on server' : 'Connect SSH first to browse server'}
+                >
+                  Browse
+                </Button>
+              </div>
             </label>
             <label className={labelCls}>
               <span className="flex min-h-4 items-center gap-1">
@@ -578,8 +614,8 @@ export function RuntimeSection() {
               <Alert severity="warning" size="sm">
                 {remoteResult.warnings.length > 1 ? (
                   <ul className="m-0 list-disc space-y-1 pl-4 text-sm">
-                    {remoteResult.warnings.map((warning, index) => (
-                      <li key={index}>{warning}</li>
+                    {remoteResult.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
                     ))}
                   </ul>
                 ) : (
@@ -589,6 +625,25 @@ export function RuntimeSection() {
             )}
           </div>
         </div>
+      )}
+
+      {workspaceModalOpen && (
+        <ServerBrowserModal
+          title="Workspace directory"
+          initialPath={formValues.workspace || '~'}
+          remotePayload={remotePayload()}
+          foldersOnly={true}
+          onConfirm={(selectedPath) => {
+            setFormField('workspace', selectedPath);
+            const nextOut = defaultOutputForWorkspace(selectedPath, formValues.serverOutputDir, formValues.username);
+            if (nextOut && nextOut !== formValues.serverOutputDir) {
+              setFormField('serverOutputDir', nextOut);
+              setFormField('outputDir', nextOut);
+            }
+            setWorkspaceModalOpen(false);
+          }}
+          onClose={() => setWorkspaceModalOpen(false)}
+        />
       )}
 
       <ConfirmDialog

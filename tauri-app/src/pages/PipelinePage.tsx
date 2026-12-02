@@ -6,16 +6,18 @@ import {
   Info, FileText, Server, ArrowRight, ArrowUp, ArrowDown, ArrowUpDown
 } from 'lucide-react';
 import {open} from '@tauri-apps/plugin-dialog';
-import {Panel, Button, Alert, CustomSelect, BADGE, inputCls, labelCls} from '../components/ui';
+import {Panel, Button, Alert, CustomSelect} from '../components/ui';
+import {BADGE, inputCls, labelCls} from '../lib/uiTokens';
 import {EMPTY_STAGE_VIOLATIONS, validateStageTools} from '../lib/stageValidation';
 import {Tooltip, TooltipTrigger, TooltipContent, TooltipProvider} from '@/components/ui/tooltip';
 import {SplitPaneForm} from '../components/SplitPaneForm';
 import {RuntimeSection} from '../components/RuntimeSection';
 import {ExportNamingSection} from '../components/ExportNamingSection';
 import {DualPaneTransferModal} from '../components/DualPaneTransferModal';
+import {ServerBrowserModal, WideModalOverlay} from '../components/ServerBrowserModal';
 import {ModalPortal} from '../components/ModalPortal';
 import {useMetadata, useClient, useEnvironment} from '../query/useEnvironment';
-import {useRemoteBrowseMutation, useLocalBrowseMutation, useRemoteMkdirMutation} from '../query/useRemote';
+import {useRemoteBrowseMutation, useLocalBrowseMutation} from '../query/useRemote';
 import {usePipelineFormStore} from '../stores/pipelineFormStore';
 import {useJobsStore} from '../stores/jobsStore';
 import {useRemoteStore} from '../stores/remoteStore';
@@ -23,6 +25,7 @@ import {buildRemotePayload, type RemotePayload} from '../api/runConfig';
 import {namedPipelineModePatch} from '../lib/pipelinePresets';
 import {buildPresetPayload, defaultConfigName, saveJsonAsDialog} from '../lib/configExport';
 import {currentTargetHardware} from '../lib/runtime';
+import {isOutputInsideWorkspace, defaultOutputForWorkspace} from '../lib/serverPaths';
 import type {RemoteBrowseEntry, RemoteBrowseResponse} from '../types/backend';
 
 
@@ -148,8 +151,8 @@ export function PipelineStepsSection() {
       title="Pipeline Steps"
       className="min-w-0"
     >
-      <div className="mb-2.5 flex flex-col sm:flex-row sm:items-end gap-2">
-        <label className={`${labelCls} flex-1 min-w-0`}>
+      <div className="mb-2.5 flex flex-wrap items-end gap-2">
+        <label className={`${labelCls} min-w-[220px] flex-1`}>
           Pipeline preset
           <CustomSelect
             id="pipelineMode"
@@ -443,7 +446,7 @@ export function StatsAtlasSection() {
                       return (
                         <span
                           key={atlasKey}
-                          className="group/chip inline-flex items-center gap-1.5 rounded-md border border-cursor-hairline bg-cursor-surface-card py-0.5 pl-2.5 pr-1 text-xs font-medium text-cursor-ink transition-all hover:border-cursor-hairline-strong shadow-2xs"
+                          className="group/chip inline-flex items-center gap-1.5 rounded-md border border-cursor-hairline bg-cursor-surface-card py-0.5 pl-2.5 pr-1 text-xs font-medium text-cursor-ink transition-colors hover:border-cursor-hairline-strong shadow-2xs"
                         >
                           <span className="truncate max-w-[20rem]">{atlas.label || atlas.key}</span>
                           <button
@@ -529,11 +532,11 @@ export function StatsAtlasSection() {
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-cursor-muted" />
                 <input
                   type="text"
+                  aria-label="Search atlases"
                   value={atlasSearch}
                   onChange={(e) => setAtlasSearch(e.target.value)}
                   placeholder="Search atlases..."
-                  autoFocus
-                  className="w-full rounded-md border border-cursor-hairline bg-cursor-canvas-soft h-8 px-2.5 pl-8 pr-8 text-sm text-cursor-ink placeholder:text-cursor-muted focus:border-cursor-primary focus:bg-cursor-surface-card focus:outline-none focus:ring-1 focus:ring-cursor-primary transition-all"
+                  className="w-full rounded-md border border-cursor-hairline bg-cursor-canvas-soft h-8 px-2.5 pl-8 pr-8 text-sm text-cursor-ink placeholder:text-cursor-muted focus:border-cursor-primary focus:bg-cursor-surface-card focus:outline-none focus:ring-1 focus:ring-cursor-primary transition-colors"
                 />
                 {atlasSearch && (
                   <button
@@ -550,9 +553,11 @@ export function StatsAtlasSection() {
               {/* Atlases List */}
               <div className="max-h-[30rem] space-y-1.5 overflow-y-auto pr-1">
                 {filteredAtlasKeys.length ? (
-                  filteredAtlasKeys.map((atlasKey) => {
+                  (() => {
+                    const pickerSelectedSet = new Set(pickerSelectedAtlases);
+                    return filteredAtlasKeys.map((atlasKey) => {
                     const atlas = metadata?.atlases?.[atlasKey] || {key: atlasKey, label: atlasKey};
-                    const isSelected = pickerSelectedAtlases.includes(atlasKey);
+                    const isSelected = pickerSelectedSet.has(atlasKey);
                     const isUnavailable = atlas.available === false;
                     return (
                       <button
@@ -564,7 +569,7 @@ export function StatsAtlasSection() {
                           if (isUnavailable) return;
                           toggleAtlas(atlasPickerStatKey, atlasKey);
                         }}
-                        className={`flex w-full items-center gap-2.5 rounded-md border px-2.5 py-2 text-left transition-all ${
+                        className={`flex w-full items-center gap-2.5 rounded-md border px-2.5 py-2 text-left transition-colors ${
                           isUnavailable
                             ? 'cursor-not-allowed border-cursor-hairline bg-cursor-canvas-soft/70 text-cursor-muted opacity-70'
                             : isSelected
@@ -595,7 +600,8 @@ export function StatsAtlasSection() {
                         </div>
                       </button>
                     );
-                  })
+                  });
+                  })()
                 ) : (
                   <p className="py-6 text-center text-xs italic text-cursor-muted">
                     No atlases match "{atlasSearch}".
@@ -638,7 +644,7 @@ function InfoTooltip({content}: {content: React.ReactNode}) {
   );
 }
 
-export const NEUROFLOW_POLICIES = [
+const NEUROFLOW_POLICIES = [
   { id: 'B6', label: 'Full NeuroFLOW (default)', desc: 'Uses the complete optimizer described in the NeuroFLOW optimizer design document.' },
   { id: 'B0', label: 'Sequential FIFO', desc: 'One task at a time; first-ready, first-added; static profiles; no adaptation; no backfilling.' },
   { id: 'B1', label: 'Parallel FIFO First-Fit', desc: 'Insertion-order ready queue; first feasible configuration; static profiles; no critical-path ranking; no protected backfilling.' },
@@ -781,8 +787,8 @@ export function AdvancedSettingsSection() {
                     step={1}
                     value={formValues.neuroflowMaxConcurrentTasks ?? 2}
                     onChange={(e) => {
-                      const val = parseInt(e.target.value, 10);
-                      const maxConcurrent = isNaN(val) ? 1 : Math.max(1, Math.min(maxTaskCap, val));
+                      const val = Number.parseInt(e.target.value, 10);
+                      const maxConcurrent = Number.isFinite(val) ? Math.max(1, Math.min(maxTaskCap, val)) : 1;
                       setFormFields({
                         neuroflowMaxConcurrentTasks: maxConcurrent,
                         neuroflowWarmupInitialConcurrency: Math.min(
@@ -935,6 +941,7 @@ function ModalOverlay({
   return (
     <ModalPortal>
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/35 p-3"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -948,13 +955,6 @@ function ModalOverlay({
   );
 }
 
-function remoteBrowseErrorMessage(message: string | undefined): string {
-  if (message === 'Not found') {
-    return 'Remote browse endpoint is not available. Restart npm run dev so the backend loads the latest code.';
-  }
-  return message || 'Browse failed.';
-}
-
 // ---------------------------------------------------------------------------
 // formatBytes helper
 // ---------------------------------------------------------------------------
@@ -964,503 +964,6 @@ function fmtBytes(bytes: number | null | undefined): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-// ---------------------------------------------------------------------------
-// ServerBrowserModal — real SFTP directory browser when SSH is connected
-// ---------------------------------------------------------------------------
-
-// ModalOverlay for wide modals (browser popup)
-function WideModalOverlay({onClose, children}: {onClose: () => void; children: React.ReactNode}) {
-  return (
-    <ModalPortal>
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-cursor-ink/30 p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="relative my-auto w-full max-w-[min(64rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-cursor-hairline bg-cursor-surface-card shadow-none">
-        {children}
-      </div>
-    </div>
-    </ModalPortal>
-  );
-}
-
-function ServerBrowserModal({
-  title,
-  initialPath,
-  remotePayload,
-  foldersOnly = false,
-  onConfirm,
-  onClose,
-}: {
-  title: string;
-  initialPath: string;
-  remotePayload: RemotePayload;
-  foldersOnly?: boolean;
-  onConfirm: (path: string) => void;
-  onClose: () => void;
-}) {
-  const browseMutation = useRemoteBrowseMutation();
-  const mkdirMutation = useRemoteMkdirMutation();
-  const [currentPath, setCurrentPath] = React.useState(initialPath || '~');
-  const [entries, setEntries] = React.useState<RemoteBrowseEntry[]>([]);
-  const [parentPath, setParentPath] = React.useState('~');
-  const [statusMsg, setStatusMsg] = React.useState('');
-  const [isError, setIsError] = React.useState(false);
-  const [manualPath, setManualPath] = React.useState(initialPath || '');
-  const [searchQuery, setSearchQuery] = React.useState('');
-  const [selectedEntryPath, setSelectedEntryPath] = React.useState<string | null>(null);
-
-  // New folder creation state
-  const [isCreatingFolder, setIsCreatingFolder] = React.useState(false);
-  const [newFolderName, setNewFolderName] = React.useState('');
-  const [newFolderError, setNewFolderError] = React.useState<string | null>(null);
-  const newFolderInputRef = React.useRef<HTMLInputElement>(null);
-
-  React.useEffect(() => {
-    if (isCreatingFolder) {
-      newFolderInputRef.current?.focus();
-    }
-  }, [isCreatingFolder]);
-
-  const cleanTitle = React.useMemo(() => {
-    return title.replace(/^Browse server\s*[-–—:]\s*/i, '').trim() || title;
-  }, [title]);
-
-  const doBrowse = React.useCallback(
-    (path: string) => {
-      setStatusMsg('Loading...');
-      setIsError(false);
-      setSelectedEntryPath(null);
-      browseMutation.mutate(
-        {...remotePayload, path} as Parameters<typeof browseMutation.mutate>[0],
-        {
-          onSuccess: (res) => {
-            if (!res.ok) {
-              setStatusMsg(remoteBrowseErrorMessage(res.error));
-              setIsError(true);
-              setEntries([]);
-              return;
-            }
-            const resolvedPath = res.path ?? path;
-            setCurrentPath(resolvedPath);
-            setManualPath(resolvedPath);
-            setParentPath(res.parent ?? resolvedPath);
-            setEntries(res.entries ?? []);
-            setStatusMsg('');
-            setIsError(false);
-          },
-          onError: (err: unknown) => {
-            setStatusMsg(remoteBrowseErrorMessage((err as Error).message));
-            setIsError(true);
-          },
-        },
-      );
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [remotePayload],
-  );
-
-  React.useEffect(() => {
-    let active = true;
-    queueMicrotask(() => {
-      if (active) doBrowse(initialPath || '~');
-    });
-    return () => {
-      active = false;
-    };
-    // This picker is intentionally initialized only when it opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleCreateFolder = () => {
-    const trimmed = newFolderName.trim();
-    if (!trimmed) {
-      setNewFolderError('Folder name is required');
-      return;
-    }
-    if (trimmed.includes('/') || trimmed.includes('\\')) {
-      setNewFolderError('Folder name cannot contain path separators');
-      return;
-    }
-    const base = currentPath.replace(/\/+$/, '') || '/';
-    const targetPath = base === '/' ? `/${trimmed}` : `${base}/${trimmed}`;
-    setNewFolderError(null);
-
-    mkdirMutation.mutate(
-      {
-        ...remotePayload,
-        path: targetPath,
-      },
-      {
-        onSuccess: (res) => {
-          if (res.ok) {
-            setIsCreatingFolder(false);
-            setNewFolderName('');
-            setNewFolderError(null);
-            setSelectedEntryPath(targetPath);
-            setManualPath(targetPath);
-            toast.success(`Created folder "${trimmed}"`);
-            doBrowse(currentPath);
-          } else {
-            setNewFolderError(res.error || 'Failed to create folder');
-          }
-        },
-        onError: (err: unknown) => {
-          setNewFolderError(err instanceof Error ? err.message : 'Failed to create folder');
-        },
-      },
-    );
-  };
-
-  const filteredEntries = React.useMemo(() => {
-    const list = foldersOnly ? entries.filter((e) => e.kind === 'directory') : entries;
-    if (!searchQuery.trim()) return list;
-    const q = searchQuery.toLowerCase().trim();
-    return list.filter((e) => e.name.toLowerCase().includes(q));
-  }, [entries, searchQuery, foldersOnly]);
-
-  const {dirs, files} = React.useMemo(() => ({
-    dirs: filteredEntries.filter((entry) => entry.kind === 'directory'),
-    files: foldersOnly ? [] : filteredEntries.filter((entry) => entry.kind === 'file'),
-  }), [filteredEntries, foldersOnly]);
-  const isLoading = browseMutation.isPending;
-
-  // Selected item name for footer context
-  const selectedItemName = React.useMemo(() => {
-    if (!selectedEntryPath) return null;
-    const parts = selectedEntryPath.replace(/\\/g, '/').split('/').filter(Boolean);
-    return parts[parts.length - 1] || selectedEntryPath;
-  }, [selectedEntryPath]);
-
-  const targetPathToConfirm = selectedEntryPath || manualPath || currentPath;
-
-  const confirmBtnLabel = React.useMemo(() => {
-    if (foldersOnly) return 'Select folder';
-    if (selectedEntryPath) {
-      const isFile = files.some((f) => f.path === selectedEntryPath);
-      if (isFile) return 'Select file';
-    }
-    return 'Select folder';
-  }, [foldersOnly, selectedEntryPath, files]);
-
-  return (
-    <WideModalOverlay onClose={onClose}>
-      {/* Header */}
-      <div className="border-b border-cursor-hairline px-4 py-3">
-        <div className="mb-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded bg-cursor-primary/10 text-cursor-primary">
-              <Server className="h-4 w-4" />
-            </span>
-            <h3 className="m-0 text-base font-semibold text-cursor-ink">{cleanTitle}</h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-cursor-muted transition-colors hover:bg-cursor-canvas-soft hover:text-cursor-ink"
-            aria-label="Close"
-          >
-            <X className="h-4.5 w-4.5" />
-          </button>
-        </div>
-
-        {/* Path bar & Action buttons: [Input] [Go ->] [Up ^] [Reload] [New Folder] */}
-        <div className="flex items-center gap-1.5">
-          <div className="relative min-w-0 flex-1">
-            <input
-              className={`${inputCls} w-full font-mono text-sm`}
-              value={manualPath}
-              onChange={(e) => setManualPath(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') doBrowse(manualPath);
-              }}
-              placeholder="/home/user/mri-data"
-              aria-label="Remote path"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => doBrowse(manualPath)}
-            disabled={isLoading}
-            title="Go to path"
-            aria-label="Go"
-            className="inline-flex h-8.5 w-8.5 flex-none items-center justify-center rounded-md border border-cursor-hairline bg-cursor-surface-card text-cursor-ink transition-colors hover:border-cursor-hairline-strong hover:bg-cursor-canvas-soft disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ArrowRight className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => doBrowse(parentPath)}
-            disabled={parentPath === currentPath || isLoading}
-            title={parentPath !== currentPath ? `Parent directory: ${parentPath}` : 'At root directory'}
-            aria-label="Parent directory"
-            className="inline-flex h-8.5 w-8.5 flex-none items-center justify-center rounded-md border border-cursor-hairline bg-cursor-surface-card text-cursor-ink transition-colors hover:border-cursor-hairline-strong hover:bg-cursor-canvas-soft disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ArrowUp className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => doBrowse(currentPath)}
-            disabled={isLoading}
-            title="Refresh directory"
-            aria-label="Refresh directory"
-            className="inline-flex h-8.5 w-8.5 flex-none items-center justify-center rounded-md border border-cursor-hairline bg-cursor-surface-card text-cursor-ink transition-colors hover:border-cursor-hairline-strong hover:bg-cursor-canvas-soft disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setIsCreatingFolder((v) => !v);
-              setNewFolderName('');
-              setNewFolderError(null);
-            }}
-            disabled={isLoading || mkdirMutation.isPending}
-            title="Create new folder"
-            aria-label="Create new folder"
-            className={`inline-flex h-8.5 w-8.5 flex-none items-center justify-center rounded-md border transition-colors ${
-              isCreatingFolder
-                ? 'border-cursor-primary bg-cursor-primary/10 text-cursor-primary'
-                : 'border-cursor-hairline bg-cursor-surface-card text-cursor-ink hover:border-cursor-hairline-strong hover:bg-cursor-canvas-soft'
-            } disabled:cursor-not-allowed disabled:opacity-40`}
-          >
-            <FolderPlus className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Create New Folder Inline Row */}
-        {isCreatingFolder && (
-          <div className="mt-2 flex flex-col gap-1 rounded-md border border-cursor-primary/30 bg-cursor-primary/5 p-2">
-            <div className="flex items-center gap-2">
-              <FolderPlus className="h-4.5 w-4.5 flex-none text-cursor-primary" />
-              <input
-                ref={newFolderInputRef}
-                type="text"
-                value={newFolderName}
-                onChange={(e) => {
-                  setNewFolderName(e.target.value);
-                  if (newFolderError) setNewFolderError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleCreateFolder();
-                  if (e.key === 'Escape') {
-                    setIsCreatingFolder(false);
-                    setNewFolderName('');
-                    setNewFolderError(null);
-                  }
-                }}
-                placeholder="New folder name..."
-                className="h-8 min-w-0 flex-1 rounded border border-cursor-hairline bg-cursor-surface-card px-2.5 text-sm text-cursor-ink outline-none placeholder:text-cursor-muted focus:border-cursor-primary"
-              />
-              <button
-                type="button"
-                onClick={handleCreateFolder}
-                disabled={mkdirMutation.isPending || !newFolderName.trim()}
-                className="inline-flex h-8 items-center gap-1 rounded bg-cursor-primary px-3 text-xs font-medium text-white transition-colors hover:bg-cursor-primary-hover disabled:opacity-50 cursor-pointer"
-              >
-                {mkdirMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                <span>Create</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsCreatingFolder(false);
-                  setNewFolderName('');
-                  setNewFolderError(null);
-                }}
-                className="inline-flex h-8 w-8 items-center justify-center rounded text-cursor-muted hover:bg-cursor-canvas-soft hover:text-cursor-ink cursor-pointer"
-                aria-label="Cancel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {newFolderError && (
-              <div className="text-xs font-medium text-red-500 pl-6.5">
-                {newFolderError}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Filter bar */}
-        {entries.length > 0 && (
-          <div className="relative mt-2">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-cursor-muted" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={foldersOnly ? "Filter folders..." : "Filter files and folders..."}
-              className="h-8.5 w-full rounded-md border border-cursor-hairline bg-cursor-canvas-soft pl-9 pr-8 text-sm text-cursor-ink outline-none placeholder:text-cursor-muted focus:border-cursor-hairline-strong focus:bg-cursor-surface-card"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-cursor-muted hover:text-cursor-ink"
-                aria-label="Clear filter"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Entry list */}
-      <div className="max-h-[min(26rem,55vh)] overflow-y-auto bg-cursor-canvas-soft">
-        {/* Up row */}
-        {parentPath !== currentPath && !isLoading && !searchQuery && (
-          <button
-            type="button"
-            onClick={() => doBrowse(parentPath)}
-            className="flex w-full items-center gap-2.5 border-b border-cursor-hairline-soft px-4 py-2.5 text-left text-sm text-cursor-muted transition-colors hover:bg-cursor-surface-card hover:text-cursor-ink"
-          >
-            <ArrowUp className="h-4.5 w-4.5 flex-none text-cursor-primary/70" />
-            <span className="text-sm font-normal">.. (Parent directory)</span>
-          </button>
-        )}
-
-        {/* Loading with spinner icon */}
-        {isLoading && (
-          <div className="flex flex-col items-center justify-center gap-2.5 py-12 text-sm text-cursor-muted">
-            <Loader2 className="h-5 w-5 animate-spin text-cursor-primary" />
-            <span>Loading directory...</span>
-          </div>
-        )}
-
-        {/* Error */}
-        {!isLoading && isError && statusMsg && (
-          <div className="px-4 py-3">
-            <Alert severity="error" size="sm">{statusMsg}</Alert>
-          </div>
-        )}
-
-        {/* Empty directory */}
-        {!isLoading && !isError && entries.length === 0 && (
-          <div className="flex flex-col items-center justify-center gap-2 py-12 text-sm text-cursor-muted">
-            <FolderOpen className="h-8 w-8 stroke-[1.5] text-cursor-muted/40" />
-            <span>This directory is empty.</span>
-          </div>
-        )}
-
-        {/* Filter no results */}
-        {!isLoading && !isError && entries.length > 0 && filteredEntries.length === 0 && (
-          <div className="flex flex-col items-center justify-center gap-1.5 py-8 text-sm text-cursor-muted">
-            <Search className="h-6 w-6 stroke-[1.5] text-cursor-muted/40" />
-            <span>No matching {foldersOnly ? 'folders' : 'items'} found</span>
-          </div>
-        )}
-
-        {/* Directories */}
-        {!isLoading &&
-          dirs.map((entry) => {
-            const isDcm = entry.is_dicom_series;
-            const isSelected = selectedEntryPath === entry.path;
-            return (
-              <button
-                key={entry.path}
-                type="button"
-                title={`${entry.name} (Double-click to open)`}
-                onClick={() => {
-                  setSelectedEntryPath(entry.path);
-                  setManualPath(entry.path);
-                }}
-                onDoubleClick={() => {
-                  doBrowse(entry.path);
-                }}
-                className={`flex w-full items-center gap-2.5 border-b border-cursor-hairline-soft px-4 py-2.5 text-left text-sm transition-colors ${
-                  isSelected
-                    ? 'bg-cursor-primary/10 font-medium text-cursor-primary'
-                    : 'text-cursor-ink hover:bg-cursor-surface-card'
-                }`}
-              >
-                {isDcm ? (
-                  <Layers className="h-4.5 w-4.5 flex-none text-cursor-primary" />
-                ) : (
-                  <Folder className="h-4.5 w-4.5 flex-none text-cursor-primary/80" />
-                )}
-                <span className="min-w-0 flex-1 truncate font-normal">{entry.name}</span>
-                {isDcm && (
-                  <span className="inline-flex flex-none items-center rounded bg-cursor-primary/10 px-1.5 py-0.5 text-xs font-medium text-cursor-primary">
-                    {entry.slice_count ? `${entry.slice_count} slices` : 'DICOM'}
-                  </span>
-                )}
-                {entry.size != null && (
-                  <span className="flex-none text-right text-sm text-cursor-muted" style={{minWidth: '4.5rem'}}>
-                    {fmtBytes(entry.size)}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-        {/* Files (hidden when foldersOnly is true) */}
-        {!isLoading &&
-          !foldersOnly &&
-          files.map((entry) => {
-            const isImg = entry.selectable;
-            const isSelected = selectedEntryPath === entry.path;
-            return (
-              <div
-                key={entry.path}
-                onClick={() => {
-                  setSelectedEntryPath(entry.path);
-                  setManualPath(entry.path);
-                }}
-                onDoubleClick={() => {
-                  onConfirm(entry.path);
-                }}
-                className={`flex w-full cursor-pointer items-center gap-2.5 border-b border-cursor-hairline-soft px-4 py-2.5 text-sm transition-colors ${
-                  isSelected
-                    ? 'bg-cursor-primary/10 font-medium text-cursor-primary'
-                    : 'text-cursor-ink hover:bg-cursor-surface-card'
-                }`}
-              >
-                <FileText className="h-4.5 w-4.5 flex-none text-cursor-muted" />
-                <span
-                  title={entry.path}
-                  className={`min-w-0 flex-1 truncate font-normal ${isImg ? 'text-cursor-ink' : 'text-cursor-muted'}`}
-                >
-                  {entry.name}
-                </span>
-                {entry.size != null && (
-                  <span className="flex-none text-right text-sm text-cursor-muted" style={{minWidth: '4.5rem'}}>
-                    {fmtBytes(entry.size)}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-      </div>
-
-      {/* Sticky footer */}
-      <div className="flex items-center justify-between gap-2.5 border-t border-cursor-hairline bg-cursor-surface-card px-4 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-sm text-cursor-muted">
-          {selectedItemName ? (
-            <>
-              <span className="text-cursor-muted text-sm">Selected:</span>
-              <span className="truncate text-sm font-medium text-cursor-ink" title={targetPathToConfirm}>
-                {selectedItemName}
-              </span>
-            </>
-          ) : null}
-        </div>
-        <div className="flex flex-none gap-2">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" onClick={() => onConfirm(targetPathToConfirm)}>
-            {confirmBtnLabel}
-          </Button>
-        </div>
-      </div>
-    </WideModalOverlay>
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1555,7 +1058,7 @@ function BatchConfigModal({
 }) {
   const remoteBrowseMutation = useRemoteBrowseMutation();
   const localBrowseMutation = useLocalBrowseMutation();
-  const [count, setCount] = React.useState<number>(currentCount ?? 1);
+  const countRef = React.useRef<number>(currentCount ?? 1);
   const scanActive = React.useRef(true);
   React.useEffect(() => {
     scanActive.current = true;
@@ -1570,13 +1073,13 @@ function BatchConfigModal({
   const [serverEntries, setServerEntries] = React.useState<RemoteBrowseEntry[]>(
     cacheMatches ? batchScanCache!.entries : [],
   );
-  const [selectedPaths, setSelectedPaths] = React.useState<Set<string>>(
+  const [selectedPaths, setSelectedPaths] = React.useState<Set<string>>(() =>
     cacheMatches
       ? new Set(batchScanCache!.selectedPaths)
       : new Set(initialSelectedPaths ?? []),
   );
   const [scanMode, setScanMode] = React.useState<ScanMode>(cacheMatches ? batchScanCache!.scanMode : 'recursive');
-  const [scanned, setScanned] = React.useState(cacheMatches ? batchScanCache!.scanned : false);
+  const scannedRef = React.useRef(cacheMatches ? batchScanCache!.scanned : false);
   const [searchQuery, setSearchQuery] = React.useState('');
 
   const [colWidths, setColWidths] = React.useState<BatchColWidths>({
@@ -1635,7 +1138,7 @@ function BatchConfigModal({
       const modeOpt = SCAN_MODE_OPTIONS.find((o) => o.value === mode)!;
       setServerEntries([]);
       setSelectedPaths(new Set());
-      setScanned(false);
+      scannedRef.current = false;
 
       const handleSuccess = (res: RemoteBrowseResponse) => {
         if (!scanActive.current || !res.ok) {
@@ -1663,11 +1166,11 @@ function BatchConfigModal({
           }
         }
         setSelectedPaths(autoSelected);
-        setCount(autoSelected.size || candidates.length || 1);
+        countRef.current = autoSelected.size || candidates.length || 1;
         const statusText = candidates.length === 0
           ? 'No image files found in this directory.'
           : `Found ${candidates.length} subject${candidates.length !== 1 ? 's' : ''}.`;
-        setScanned(true);
+        scannedRef.current = true;
         setBatchScanCache({
           cacheKey,
           scanMode: mode,
@@ -1809,7 +1312,6 @@ function BatchConfigModal({
   const isNoneFilteredSelected =
     displayedEntries.length === 0 || displayedEntries.every((e) => !selectedPaths.has(e.path));
 
-  const finalCount = scanned ? selectedPaths.size : (selectedPaths.size > 0 ? selectedPaths.size : count);
   const gridColumnsStyle = {
     gridTemplateColumns: `2.25rem ${colWidths.subject}px ${colWidths.format}px ${colWidths.path}px ${colWidths.size}px`,
   };
@@ -1913,8 +1415,8 @@ function BatchConfigModal({
                   step={1}
                   value={firstNCount}
                   onChange={(e) => {
-                    const val = parseInt(e.target.value, 10);
-                    setFirstNCount(isNaN(val) ? 1 : Math.max(1, val));
+                    const val = Number.parseInt(e.target.value, 10);
+                    setFirstNCount(Number.isFinite(val) ? Math.max(1, val) : 1);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
@@ -1935,6 +1437,7 @@ function BatchConfigModal({
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-cursor-muted" />
               <input
                 type="text"
+                aria-label="Filter subjects or paths"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter subjects or paths..."
@@ -2049,6 +1552,9 @@ function BatchConfigModal({
 
               {/* Full-height vertical divider lines & drag resizers */}
               <div
+                role="separator"
+                aria-orientation="vertical"
+                tabIndex={0}
                 onMouseDown={(e) => startResize('subject', e, 160)}
                 style={{ left: `calc(1rem + 2.25rem + ${colWidths.subject}px)` }}
                 className="group absolute top-0 bottom-0 z-20 w-3 -translate-x-1/2 cursor-col-resize select-none flex items-center justify-center hover:bg-cursor-primary/10 active:bg-cursor-primary/20"
@@ -2058,6 +1564,9 @@ function BatchConfigModal({
               </div>
 
               <div
+                role="separator"
+                aria-orientation="vertical"
+                tabIndex={0}
                 onMouseDown={(e) => startResize('format', e, 70)}
                 style={{ left: `calc(1rem + 2.25rem + ${colWidths.subject + colWidths.format}px)` }}
                 className="group absolute top-0 bottom-0 z-20 w-3 -translate-x-1/2 cursor-col-resize select-none flex items-center justify-center hover:bg-cursor-primary/10 active:bg-cursor-primary/20"
@@ -2067,6 +1576,9 @@ function BatchConfigModal({
               </div>
 
               <div
+                role="separator"
+                aria-orientation="vertical"
+                tabIndex={0}
                 onMouseDown={(e) => startResize('path', e, 150)}
                 style={{ left: `calc(1rem + 2.25rem + ${colWidths.subject + colWidths.format + colWidths.path}px)` }}
                 className="group absolute top-0 bottom-0 z-20 w-3 -translate-x-1/2 cursor-col-resize select-none flex items-center justify-center hover:bg-cursor-primary/10 active:bg-cursor-primary/20"
@@ -2096,23 +1608,22 @@ function BatchConfigModal({
                     style={gridColumnsStyle}
                   >
                     <div className="flex items-center">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        readOnly
-                        className="h-4 w-4 rounded border-cursor-hairline text-cursor-primary accent-cursor-primary pointer-events-none"
-                      />
+                      <span
+                        aria-hidden="true"
+                        className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
+                          checked
+                            ? 'border-cursor-primary bg-cursor-primary text-white'
+                            : 'border-cursor-hairline-strong bg-cursor-surface-card'
+                        }`}
+                      >
+                        {checked ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
+                      </span>
                     </div>
-                    <Tooltip>
-                      <TooltipTrigger className="min-w-0 w-full text-left">
-                        <span className="block truncate pr-3 text-sm font-semibold text-cursor-ink">
-                          {entry.subject_label ?? '-'}
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom" align="start" className="max-w-md break-all text-xs">
+                    <div className="min-w-0 w-full text-left" title={entry.subject_label ?? '-'}>
+                      <span className="block truncate pr-3 text-sm font-semibold text-cursor-ink">
                         {entry.subject_label ?? '-'}
-                      </TooltipContent>
-                    </Tooltip>
+                      </span>
+                    </div>
                     <div className="px-3">
                       <span className={getFormatBadgeClass(fmt)}>
                         {fmt}
@@ -2159,6 +1670,11 @@ function BatchConfigModal({
             disabled={scanPending || selectedPaths.size === 0}
             onClick={() => {
               const paths = selectedPaths.size > 0 ? Array.from(selectedPaths) : undefined;
+              const finalCount = scannedRef.current
+                ? selectedPaths.size
+                : selectedPaths.size > 0
+                  ? selectedPaths.size
+                  : countRef.current;
               onConfirm(finalCount, paths);
             }}
           >
@@ -2326,6 +1842,11 @@ export function InputOutputSection() {
   const isLocal = formValues.runtimeTarget === 'Local';
   const isBatch = formValues.pipelineMode === 'Batch' || formValues.inputMode === 'batch_folder';
   const inputSource = formValues.inputSource || 'Local';
+  const outputOutsideWorkspace =
+    !isLocal &&
+    Boolean(formValues.serverOutputDir?.trim()) &&
+    Boolean(formValues.workspace?.trim()) &&
+    !isOutputInsideWorkspace(formValues.serverOutputDir || '', formValues.workspace || '', formValues.username);
 
   // Local modals
   const [dualPaneModal, setDualPaneModal] = React.useState(false);
@@ -2348,12 +1869,13 @@ export function InputOutputSection() {
     return () => { active = false; };
   }, [batchCacheKey]);
 
-  // When runtime is Local or remote is disconnected, force source to Local
+  // Only force source to Local when runtime target itself is Local.
+  // Keep Server selected when runtimeTarget === 'Server' even before SSH connects.
   React.useEffect(() => {
-    if ((isLocal || !remoteConnected) && inputSource === 'Server') {
+    if (isLocal && inputSource === 'Server') {
       setFormField('inputSource', 'Local');
     }
-  }, [isLocal, remoteConnected, inputSource, setFormField]);
+  }, [isLocal, inputSource, setFormField]);
 
   // Input Mode radio options — map to existing backend inputMode values
   const inputModeOptions = [
@@ -2554,6 +2076,25 @@ export function InputOutputSection() {
                 disabled={!remoteConnected}
                 required
               />
+              {outputOutsideWorkspace && (
+                <Alert severity="warning" size="sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Output location must be inside Workspace directory (<code className="font-mono">{formValues.workspace}</code>).
+                    </span>
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        const nextOut = defaultOutputForWorkspace(formValues.workspace || '', '', formValues.username);
+                        setFormField('serverOutputDir', nextOut);
+                        setFormField('outputDir', nextOut);
+                      }}
+                    >
+                      Move inside Workspace
+                    </Button>
+                  </div>
+                </Alert>
+              )}
             </div>
           )}
 
@@ -2655,6 +2196,25 @@ export function InputOutputSection() {
                 disabled={!remoteConnected}
                 required
               />
+              {outputOutsideWorkspace && (
+                <Alert severity="warning" size="sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Output location must be inside Workspace directory (<code className="font-mono">{formValues.workspace}</code>).
+                    </span>
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        const nextOut = defaultOutputForWorkspace(formValues.workspace || '', '', formValues.username);
+                        setFormField('serverOutputDir', nextOut);
+                        setFormField('outputDir', nextOut);
+                      }}
+                    >
+                      Move inside Workspace
+                    </Button>
+                  </div>
+                </Alert>
+              )}
             </div>
           )}
 
@@ -2686,6 +2246,7 @@ export function InputOutputSection() {
         ) : (
           <ModalPortal>
           <div
+            role="presentation"
             className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/30 p-3"
             onMouseDown={() => setServerStagingModal(false)}
           >
@@ -2719,6 +2280,7 @@ export function InputOutputSection() {
         ) : (
           <ModalPortal>
           <div
+            role="presentation"
             className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/30 p-3"
             onMouseDown={() => setServerInputModal(false)}
           >
@@ -2739,7 +2301,12 @@ export function InputOutputSection() {
         remoteConnected ? (
           <ServerBrowserModal
             title="Output location (server path)"
-            initialPath={formValues.serverOutputDir || '~'}
+            initialPath={
+              isOutputInsideWorkspace(formValues.serverOutputDir || '', formValues.workspace || '', formValues.username) && formValues.serverOutputDir
+                ? formValues.serverOutputDir
+                : (formValues.workspace || '~')
+            }
+            rootBoundary={formValues.workspace || '~/mri-remote-jobs'}
             remotePayload={remotePayload}
             foldersOnly={true}
             onConfirm={(p) => {
@@ -2752,6 +2319,7 @@ export function InputOutputSection() {
         ) : (
           <ModalPortal>
           <div
+            role="presentation"
             className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/30 p-3"
             onMouseDown={() => setServerOutputModal(false)}
           >

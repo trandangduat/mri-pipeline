@@ -146,7 +146,7 @@ export const usePipelineFormStore = create<PipelineFormState>((set) => ({
       const effectiveOutput = isServer ? (serverOutputDir || outputDir) : (outputDir || serverOutputDir);
       const isServerInput = nextFormValues.inputSource === 'Server';
       const effectiveInput = isServerInput ? (inputServerDir || inputPath) : inputPath;
-      nextFormValues.inputPath = effectiveInput;
+      nextFormValues.inputPath = isServerInput ? '' : inputPath;
       nextFormValues.outputDir = effectiveOutput;
       nextFormValues.serverOutputDir = isServer ? effectiveOutput : (serverOutputDir || outputDir);
       nextFormValues.inputServerDir = isServerInput ? effectiveInput : inputServerDir;

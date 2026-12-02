@@ -149,16 +149,18 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
     total_images = [max(1 if mode == "file" else 0, len(init_files))]
     _save_job_summary(job_dir, total_images[0], image_states, "running")
 
-    stage_start_times: dict[str, float] = {}
+    stage_start_times: dict[tuple[str, str], float] = {}
 
     def progress_cb(stage: str, status: str, pct: float, msg: str) -> None:
         _log(job_dir, f"{status.upper()} {stage}: {msg}")
+        subj_match = re.match(r"^\[([^\]]+)\]", msg) if msg else None
+        subj_key = subj_match.group(1).strip() if subj_match else ""
         norm_status = status.lower()
         elapsed_sec = None
         if norm_status in ("start", "started", "running"):
-            stage_start_times[stage] = time.time()
+            stage_start_times[(subj_key, stage)] = time.time()
         elif norm_status in ("success", "done", "ok", "completed", "failed", "error", "stopped"):
-            start_t = stage_start_times.pop(stage, None)
+            start_t = stage_start_times.pop((subj_key, stage), None)
             if start_t is not None:
                 elapsed_sec = round(max(0.0, time.time() - start_t), 1)
         if elapsed_sec is None and msg:
@@ -169,10 +171,8 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
                 except Exception:
                     pass
         payload = {"stage": stage, "status": status, "pct": pct, "msg": msg}
-        if msg:
-            subj_match = re.match(r"^\[([^\]]+)\]", msg)
-            if subj_match:
-                payload["subject_id"] = subj_match.group(1).strip()
+        if subj_key:
+            payload["subject_id"] = subj_key
         if elapsed_sec is not None:
             payload["elapsed_sec"] = elapsed_sec
         _emit_event(job_dir, "progress", **payload)

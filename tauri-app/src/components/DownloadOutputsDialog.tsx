@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useEffectEvent, useState} from 'react';
 import {
   Check,
   CheckCircle2,
@@ -82,17 +82,17 @@ export function DownloadOutputsDialog({
 }: Props) {
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
 
+  const handleEscape = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    if (phase === 'running') onStop?.();
+    else if (canClose) onClose();
+  });
+
   useEffect(() => {
     if (!open) return;
-    const running = phase === 'running';
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (running) onStop?.();
-      else if (canClose) onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, phase, canClose, onClose, onStop]);
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [open]);
 
   if (!open) return null;
   const running = phase === 'running';
@@ -132,6 +132,7 @@ export function DownloadOutputsDialog({
   return (
     <ModalPortal>
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/30 p-3"
       onMouseDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -150,7 +151,7 @@ export function DownloadOutputsDialog({
           <div className="min-w-0 flex-1">
             <h3 className="m-0 text-base font-semibold leading-tight text-cursor-ink">{title}</h3>
             <p className="m-0 mt-1.5 truncate font-mono text-sm text-cursor-muted" title={jobId}>
-              {jobId}
+              {jobId.replace(/^remote_/, '')}
             </p>
           </div>
           {headerCanClose && (
@@ -182,9 +183,9 @@ export function DownloadOutputsDialog({
                   value={fullDest}
                   readOnly
                   placeholder="Choose a folder…"
+                  aria-label="Destination folder"
                   title={fullDest || undefined}
                   className="h-10 min-w-0 flex-1 rounded-md border border-cursor-hairline bg-cursor-canvas-soft px-3 font-mono text-sm text-cursor-muted outline-none placeholder:text-cursor-muted-soft focus:border-cursor-primary"
-                  autoFocus
                 />
                 <button
                   type="button"
@@ -237,7 +238,7 @@ export function DownloadOutputsDialog({
               </div>
               <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-cursor-primary/15">
                 <div
-                  className="h-full rounded-full bg-cursor-primary transition-all duration-300"
+                  className="h-full rounded-full bg-cursor-primary transition-[width] duration-300"
                   style={{width: `${pct}%`}}
                 />
               </div>

@@ -1,4 +1,4 @@
-import React, {useRef, useState, useMemo} from 'react';
+import React, {useEffect, useRef, useState, useMemo} from 'react';
 import {useNavigate} from 'react-router';
 import {
   BrainCircuit,
@@ -20,6 +20,7 @@ import {useStartPipelineStream} from '../hooks/useStartPipelineStream';
 import {useMetadata, useEnvironment} from '../query/useEnvironment';
 import {Tooltip, TooltipTrigger, TooltipContent, TooltipProvider} from '@/components/ui/tooltip';
 import {EMPTY_STAGE_VIOLATIONS, validateStageTools} from '../lib/stageValidation';
+import {isOutputInsideWorkspace} from '../lib/serverPaths';
 import {namedPipelineModePatch} from '../lib/pipelinePresets';
 import {RAM_PERCENT_MAX, RAM_PERCENT_MIN, clampBoundedIntValue, currentTargetHardware, runtimeLimitErrors} from '../lib/runtime';
 import {defaultConfigName, saveJsonAsDialog} from '../lib/configExport';
@@ -52,6 +53,7 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
 
   const remoteResult = useRemoteStore();
   const [starting, setStarting] = useState(false);
+  const [startTooltipState, setStartTooltipState] = useState<{open: boolean; key: string}>({open: false, key: ''});
   const [runningJobsWarning, setRunningJobsWarning] = useState<Record<string, unknown>[] | null>(null);
   const [workspaceInvalid, setWorkspaceInvalid] = useState(false);
   const workspaceFileInput = useRef<HTMLInputElement>(null);
@@ -113,9 +115,9 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
           ...buildRemotePayload(formValues),
           run_request: config,
         };
-        await startStream('/remote/jobs/start/stream', payload, true);
+        await startStream('/remote/jobs/start/stream', payload, true, needsLicense);
       } else {
-        await startStream('/jobs/local/start/stream', config, false);
+        await startStream('/jobs/local/start/stream', config, false, needsLicense);
       }
     } catch (err: unknown) {
       print('Start pipeline failed', {error: (err as Error).message});
@@ -191,7 +193,7 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
       }
       const isServer = fv.inputSource === 'Server' || fv.runtimeTarget === 'Server';
       const isServerInput = fv.inputSource === 'Server';
-      const resolvedInputPath = isServerInput ? (fv.inputServerDir || fv.inputPath || '') : (fv.inputPath || '');
+      const resolvedInputPath = isServerInput ? '' : (fv.inputPath || '');
       const resolvedOutputDir = isServer ? (fv.serverOutputDir || fv.outputDir || '') : (fv.outputDir || '');
       const resolvedInputServerDir = isServerInput ? (fv.inputServerDir || fv.inputPath || '') : (fv.inputServerDir || '');
       const resolvedServerOutputDir = isServer ? (fv.serverOutputDir || fv.outputDir || '') : (fv.serverOutputDir || '');
@@ -284,25 +286,68 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
     [metadata, formValues],
   );
 
+  const isServerTarget = formValues.runtimeTarget === 'Server';
+  const isServerInput = isServerTarget && formValues.inputSource === 'Server';
+  const missingLocalInput = !isServerInput && !String(formValues.inputPath || '').trim();
+  const missingServerInput = isServerTarget && !String(formValues.inputServerDir || '').trim();
+  const missingOutput = isServerTarget
+    ? !String(formValues.serverOutputDir || '').trim()
+    : !String(formValues.outputDir || '').trim();
+  const outputOutsideWorkspace =
+    isServerTarget &&
+    Boolean(formValues.serverOutputDir?.trim()) &&
+    Boolean(formValues.workspace?.trim()) &&
+    !isOutputInsideWorkspace(formValues.serverOutputDir || '', formValues.workspace || '', formValues.username);
+
   const startDisabled =
     starting ||
-    (formValues.runtimeTarget === 'Server' && !remoteResult.connected) ||
+    (isServerTarget && !remoteResult.connected) ||
     (needsLicense && !formValues.licensePath) ||
+    missingLocalInput ||
+    missingServerInput ||
+    missingOutput ||
+    outputOutsideWorkspace ||
     stageViolations.length > 0;
 
   const startDisabledReason = useMemo(() => {
     if (starting) return null;
-    if (formValues.runtimeTarget === 'Server' && !remoteResult.connected) {
+    if (isServerTarget && !remoteResult.connected) {
       return 'Connect SSH to server before starting pipeline';
     }
     if (needsLicense && !formValues.licensePath) {
       return 'FreeSurfer license required (select license.txt in Pipeline Configuration)';
     }
+    if (missingLocalInput) {
+      return 'Select an input MRI file or folder in Pipeline Configuration';
+    }
+    if (missingServerInput) {
+      return 'Select a server input/staging path in Pipeline Configuration';
+    }
+    if (missingOutput) {
+      return 'Select an output location in Pipeline Configuration';
+    }
+    if (outputOutsideWorkspace) {
+      return 'Output location must be inside Workspace directory';
+    }
     if (stageViolations.length > 0) {
       return 'Fix conflicting tool combinations in Pipeline Configuration';
     }
     return null;
-  }, [starting, formValues.runtimeTarget, remoteResult.connected, needsLicense, formValues.licensePath, stageViolations.length]);
+  }, [
+    starting,
+    isServerTarget,
+    remoteResult.connected,
+    needsLicense,
+    formValues.licensePath,
+    missingLocalInput,
+    missingServerInput,
+    missingOutput,
+    outputOutsideWorkspace,
+    stageViolations.length,
+  ]);
+
+  const startTooltipKey = `${activeTab}|${startDisabled}|${startDisabledReason}`;
+  const startTooltipOpen = startTooltipState.open && startTooltipState.key === startTooltipKey;
 
   const startButtonText = starting ? 'Starting...' : 'Start Pipeline';
 
@@ -354,7 +399,12 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
           />
 
           <TooltipProvider>
-            <Tooltip>
+            <Tooltip
+              open={startTooltipOpen && Boolean(startDisabledReason)}
+              onOpenChange={(nextOpen) =>
+                setStartTooltipState({open: Boolean(nextOpen && startDisabledReason), key: startTooltipKey})
+              }
+            >
               <TooltipTrigger
                 render={<span className="inline-flex" tabIndex={startDisabled ? 0 : undefined} />}
               >
@@ -364,13 +414,12 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
                   icon={starting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
                   onClick={handleStartPipeline}
                   disabled={startDisabled}
-                  title={startDisabledReason || undefined}
                 >
                   {startButtonText}
                 </Button>
               </TooltipTrigger>
               {startDisabledReason && (
-                <TooltipContent side="bottom" align="end" className="text-xs">
+                <TooltipContent side="bottom" align="end" className="pointer-events-none text-xs">
                   {startDisabledReason}
                 </TooltipContent>
               )}
@@ -453,6 +502,7 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
       {workspaceInvalid && (
         <ModalPortal>
         <div
+          role="presentation"
           className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/35 p-3"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setWorkspaceInvalid(false);
@@ -478,6 +528,7 @@ export function AppHeader({activeTab, onSelectTab}: AppHeaderProps) {
       {runningJobsWarning && (
         <ModalPortal>
         <div
+          role="presentation"
           className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/35 p-3"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setRunningJobsWarning(null);

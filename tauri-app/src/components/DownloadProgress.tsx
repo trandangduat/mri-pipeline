@@ -9,6 +9,12 @@ interface DownloadProgressProps {
   onClear: () => void;
 }
 
+const STATUS_LABEL: Record<string, string> = {
+  pulling: 'Pulling',
+  success: 'Done',
+  failed: 'Failed',
+};
+
 export function DownloadProgress({image, state, onClear}: DownloadProgressProps) {
   const [expanded, setExpanded] = React.useState(false);
   const logRef = useRef<HTMLPreElement>(null);
@@ -22,6 +28,8 @@ export function DownloadProgress({image, state, onClear}: DownloadProgressProps)
   if (state.status === 'idle') return null;
 
   const shortImage = image.split('/').pop() || image;
+  const isDone = state.status === 'success' || state.status === 'failed';
+  const errorText = state.status === 'failed' ? state.error : null;
 
   return (
     <div className="rounded-md border border-cursor-hairline-soft bg-cursor-canvas-soft p-2.5">
@@ -30,20 +38,22 @@ export function DownloadProgress({image, state, onClear}: DownloadProgressProps)
           <Terminal className="h-3.5 w-3.5 flex-none text-cursor-muted" />
           <code className="truncate font-mono text-xs text-cursor-ink">{shortImage}</code>
           <StatusPill state={state.status === 'pulling' ? 'running' : state.status}>
-            {state.status === 'pulling' ? 'Pulling' : state.status === 'success' ? 'Done' : 'Failed'}
+            {STATUS_LABEL[state.status] ?? 'Failed'}
           </StatusPill>
         </div>
         <div className="flex items-center gap-1">
-          {state.status === 'failed' && state.error && (
-            <span className="max-w-[180px] truncate text-xs text-cursor-semantic-error">{state.error}</span>
+          {errorText && (
+            <span className="max-w-[180px] truncate text-xs text-cursor-semantic-error">{errorText}</span>
           )}
           <button
+            type="button"
+            aria-label={expanded ? 'Collapse logs' : 'Expand logs'}
             className="flex h-5.5 w-5.5 items-center justify-center rounded text-cursor-muted hover:bg-cursor-hairline-soft hover:text-cursor-ink"
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => setExpanded((prev) => !prev)}
           >
             {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
           </button>
-          {(state.status === 'success' || state.status === 'failed') && (
+          {isDone && (
             <Button variant="ghost" className="h-5.5 px-1.5 text-2xs" onClick={onClear}>
               Dismiss
             </Button>
@@ -60,8 +70,8 @@ export function DownloadProgress({image, state, onClear}: DownloadProgressProps)
         </pre>
       )}
 
-      {state.status === 'failed' && state.error && !expanded && (
-        <Alert severity="error" size="sm" className="mt-1.5">{state.error}</Alert>
+      {errorText && !expanded && (
+        <Alert severity="error" size="sm" className="mt-1.5">{errorText}</Alert>
       )}
     </div>
   );

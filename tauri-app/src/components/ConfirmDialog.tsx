@@ -1,4 +1,4 @@
-import React, {useEffect, type ReactNode} from 'react';
+import React, {useEffect, useEffectEvent, type ReactNode} from 'react';
 import {AlertTriangle, Loader2, X} from 'lucide-react';
 import {Button} from './ui';
 import {ModalPortal} from './ModalPortal';
@@ -28,25 +28,24 @@ export function ConfirmDialog({
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
+  const handleEscape = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === 'Escape' && !isLoading) {
+      onClose();
+    }
+  });
+
   useEffect(() => {
     if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isLoading) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, isLoading, onClose]);
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <ModalPortal>
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="confirm-dialog-title"
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-150"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isLoading) {
@@ -54,7 +53,12 @@ export function ConfirmDialog({
         }
       }}
     >
-      <div className="relative w-full max-w-md rounded-xl border border-cursor-hairline bg-cursor-surface-card p-5 shadow-lg animate-in zoom-in-95 duration-150">
+      <dialog
+        open
+        aria-modal="true"
+        aria-labelledby="confirm-dialog-title"
+        className="relative m-0 w-full max-w-md rounded-xl border border-cursor-hairline bg-cursor-surface-card p-5 shadow-lg text-left text-inherit animate-in zoom-in-95 duration-150"
+      >
         {/* Header */}
         <div className="flex items-start gap-3.5">
           <div className="flex h-10 w-10 flex-none items-center justify-center rounded-lg bg-cursor-semantic-error/10 text-cursor-semantic-error">
@@ -111,7 +115,7 @@ export function ConfirmDialog({
             {isLoading ? confirmLoadingLabel : confirmLabel}
           </Button>
         </div>
-      </div>
+      </dialog>
     </div>
     </ModalPortal>
   );
