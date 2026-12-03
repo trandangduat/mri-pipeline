@@ -1702,6 +1702,7 @@ function PathField({
   required,
   disabled = false,
   readOnly = true,
+  tooltip,
 }: {
   id: string;
   label: string;
@@ -1718,6 +1719,7 @@ function PathField({
   required?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
+  tooltip?: string;
 }) {
   const isRequired = Boolean(required && !disabled);
   const isMissing = isRequired && !value;
@@ -1728,6 +1730,11 @@ function PathField({
         <span>{label}</span>
         {isRequired && (
           <span className="text-cursor-semantic-error font-medium" title="Required">*</span>
+        )}
+        {tooltip && (
+          <TooltipProvider>
+            <InfoTooltip content={tooltip} />
+          </TooltipProvider>
         )}
       </span>
       <div className="flex gap-1.5">
@@ -2127,6 +2134,7 @@ export function InputOutputSection() {
                 onChange={(v) => setFormField('inputServerDir', v)}
                 onBrowse={() => setServerStagingModal(true)}
                 disabled={!remoteConnected}
+                tooltip="Server folder where local input files will be uploaded before running."
                 required
               />
               <PathField
