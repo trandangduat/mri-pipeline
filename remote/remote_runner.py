@@ -13,6 +13,7 @@ from typing import Callable
 import re
 
 from pipeline_runner import PROJECT_ROOT, _derive_subject_id, build_subject_id_map
+from pipeline.discovery import _discover_mri_files
 from pipeline.docker_ops import license_check_script, license_check_tool
 from pipeline.presets import PIPELINE_MODE_ALIASES, PRESET_CONFIGS
 from pipeline.registry import is_tool_enabled
@@ -902,16 +903,20 @@ class RemoteRunner:
                 "input_dir": self.config.input_dir,
                 "subject_id_map": subject_id_map,
             }
-        if self.config.input_mode == "dir" and self.config.input_files:
-            ids = build_subject_id_map(self.config.input_files, self.config.input_dir)
-            for path in self.config.input_files:
-                subject_id_map[path] = ids.get(path, _derive_subject_id(path))
-            return {
-                "mode": "files",
-                "input_files": list(self.config.input_files),
-                "input_dir": self.config.input_dir,
-                "subject_id_map": subject_id_map,
-            }
+        if self.config.input_mode == "dir":
+            files = list(self.config.input_files)
+            if not files and self.config.lazy_upload and self.config.input_dir:
+                files = _discover_mri_files(self.config.input_dir, recursive=self.config.recursive)
+            if files:
+                ids = build_subject_id_map(files, self.config.input_dir)
+                for path in files:
+                    subject_id_map[path] = ids.get(path, _derive_subject_id(path))
+                return {
+                    "mode": "files",
+                    "input_files": files,
+                    "input_dir": self.config.input_dir,
+                    "subject_id_map": subject_id_map,
+                }
         return {
             "mode": "dir",
             "input_dir": self.config.input_dir,
