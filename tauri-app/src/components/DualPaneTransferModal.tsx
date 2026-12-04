@@ -13,11 +13,13 @@ import {
   RefreshCw,
   Loader2,
   AlertCircle,
+  Check,
   CheckCircle2,
 } from 'lucide-react';
 import {open as openDialog} from '@tauri-apps/plugin-dialog';
 import {useLocalBrowseMutation, useRemoteBrowseMutation, useUploadStageMutation, useRemoteMkdirMutation} from '../query/useRemote';
-import {Button, Alert, inputCls} from './ui';
+import {Button, Alert} from './ui';
+import {inputCls} from '../lib/uiTokens';
 import {ModalPortal} from './ModalPortal';
 import type {RemoteBrowseEntry, RemoteBrowseResponse} from '../types/backend';
 import type {RemotePayload} from '../api/runConfig';
@@ -135,7 +137,7 @@ export function DualPaneTransferModal({
             setLeftPath(resolvedPath);
             setLeftManualPath(resolvedPath);
             setLeftParent(res.parent ?? resolvedPath);
-            setLeftEntries(res.entries ?? []);
+            setLeftEntries((res.entries ?? []).filter((e) => !e.name.startsWith('.')));
             setLeftSelected(new Set());
           },
           onError: (err: unknown) => {
@@ -331,14 +333,15 @@ export function DualPaneTransferModal({
   return (
     <ModalPortal>
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/40 backdrop-blur-xs p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isUploading) onClose();
       }}
     >
-      <div
-        className="flex flex-col bg-cursor-surface-card border border-cursor-hairline rounded-xl shadow-2xl w-full max-w-[94vw] h-[90vh] overflow-hidden"
-        role="dialog"
+      <dialog
+        open
+        className="m-0 flex flex-col bg-cursor-surface-card border border-cursor-hairline rounded-xl shadow-2xl w-full max-w-[94vw] h-[90vh] max-h-none p-0 text-left text-inherit overflow-hidden"
         aria-modal="true"
         aria-labelledby="modal-title"
       >
@@ -452,6 +455,7 @@ export function DualPaneTransferModal({
               {leftParent && leftParent !== leftPath && !localBrowseMutation.isPending && (
                 <button
                   type="button"
+                  aria-label="Go to parent local directory"
                   onClick={() => browseLocal(leftParent)}
                   className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-cursor-primary hover:bg-cursor-canvas-soft transition-colors"
                 >
@@ -490,9 +494,10 @@ export function DualPaneTransferModal({
                     const isSelected = leftSelected.has(entry.path);
                     const badge = getFormatBadge(entry);
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={entry.path}
-                        className={`flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-cursor-canvas-soft cursor-pointer select-none transition-colors ${
+                        className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-cursor-canvas-soft cursor-pointer select-none transition-colors ${
                           isSelected ? 'bg-cursor-primary/5' : ''
                         }`}
                         onClick={() => toggleLeftSelection(entry.path)}
@@ -501,14 +506,16 @@ export function DualPaneTransferModal({
                           browseLocal(entry.path);
                         }}
                       >
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleLeftSelection(entry.path)}
-                          onClick={(e) => e.stopPropagation()}
-                          className="h-3.5 w-3.5 flex-none accent-cursor-primary"
-                          aria-label={`Select ${entry.name}`}
-                        />
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-3.5 w-3.5 flex-none items-center justify-center rounded border transition-colors ${
+                            isSelected
+                              ? 'border-cursor-primary bg-cursor-primary text-white'
+                              : 'border-cursor-hairline-strong bg-cursor-surface-card'
+                          }`}
+                        >
+                          {isSelected ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : null}
+                        </span>
                         <Folder className="h-4 w-4 flex-none text-cursor-primary/80" />
                         <span
                           className={`inline-flex h-4 px-1.5 flex-none items-center justify-center rounded text-2xs font-semibold uppercase tracking-wide ${
@@ -524,13 +531,13 @@ export function DualPaneTransferModal({
                         </span>
                         {entry.size != null && (
                           <span className="flex-none text-right text-cursor-muted text-2xs" style={{minWidth: '3.5rem'}}>
-                            {fmtBytes(entry.size)}
+                            {entry.is_dicom_series && entry.size === 0 ? '—' : fmtBytes(entry.size)}
                           </span>
                         )}
                         <span className="flex-none text-right text-cursor-muted text-2xs" style={{minWidth: '5.5rem'}}>
                           {fmtDate(entry.modified_at)}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
 
@@ -539,21 +546,24 @@ export function DualPaneTransferModal({
                     const isSelected = leftSelected.has(entry.path);
                     const badge = getFormatBadge(entry);
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={entry.path}
-                        className={`flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-cursor-canvas-soft cursor-pointer select-none transition-colors ${
+                        className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-cursor-canvas-soft cursor-pointer select-none transition-colors ${
                           isSelected ? 'bg-cursor-primary/5' : ''
                         }`}
                         onClick={() => toggleLeftSelection(entry.path)}
                       >
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleLeftSelection(entry.path)}
-                          onClick={(e) => e.stopPropagation()}
-                          className="h-3.5 w-3.5 flex-none accent-cursor-primary"
-                          aria-label={`Select ${entry.name}`}
-                        />
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-3.5 w-3.5 flex-none items-center justify-center rounded border transition-colors ${
+                            isSelected
+                              ? 'border-cursor-primary bg-cursor-primary text-white'
+                              : 'border-cursor-hairline-strong bg-cursor-surface-card'
+                          }`}
+                        >
+                          {isSelected ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : null}
+                        </span>
                         <File className="h-4 w-4 flex-none text-cursor-muted" />
                         <span
                           className={`inline-flex h-4 px-1.5 flex-none items-center justify-center rounded text-2xs font-semibold uppercase tracking-wide ${
@@ -573,7 +583,7 @@ export function DualPaneTransferModal({
                         <span className="flex-none text-right text-cursor-muted text-2xs" style={{minWidth: '5.5rem'}}>
                           {fmtDate(entry.modified_at)}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </>
@@ -682,6 +692,7 @@ export function DualPaneTransferModal({
               {rightParent && rightParent !== rightPath && !remoteBrowseMutation.isPending && (
                 <button
                   type="button"
+                  aria-label="Go to parent remote directory"
                   onClick={() => browseRemote(rightParent)}
                   className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-cursor-primary hover:bg-cursor-canvas-soft transition-colors"
                 >
@@ -720,9 +731,10 @@ export function DualPaneTransferModal({
                     const isSelected = rightSelected === entry.path;
                     const badge = getFormatBadge(entry);
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={entry.path}
-                        className={`flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-cursor-canvas-soft cursor-pointer select-none transition-colors ${
+                        className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-cursor-canvas-soft cursor-pointer select-none transition-colors ${
                           isSelected ? 'bg-cursor-primary/10' : ''
                         }`}
                         onClick={() => setRightSelected(entry.path)}
@@ -743,13 +755,13 @@ export function DualPaneTransferModal({
                         </span>
                         {entry.size != null && (
                           <span className="flex-none text-right text-cursor-muted text-2xs" style={{minWidth: '3.5rem'}}>
-                            {fmtBytes(entry.size)}
+                            {entry.is_dicom_series && entry.size === 0 ? '—' : fmtBytes(entry.size)}
                           </span>
                         )}
                         <span className="flex-none text-right text-cursor-muted text-2xs" style={{minWidth: '5.5rem'}}>
                           {fmtDate(entry.modified_at)}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
 
@@ -758,9 +770,10 @@ export function DualPaneTransferModal({
                     const isSelected = rightSelected === entry.path;
                     const badge = getFormatBadge(entry);
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={entry.path}
-                        className={`flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-cursor-canvas-soft cursor-pointer select-none transition-colors ${
+                        className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-cursor-canvas-soft cursor-pointer select-none transition-colors ${
                           isSelected ? 'bg-cursor-primary/10' : ''
                         }`}
                         onClick={() => setRightSelected(entry.path)}
@@ -784,7 +797,7 @@ export function DualPaneTransferModal({
                         <span className="flex-none text-right text-cursor-muted text-2xs" style={{minWidth: '5.5rem'}}>
                           {fmtDate(entry.modified_at)}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </>
@@ -826,11 +839,12 @@ export function DualPaneTransferModal({
             </Button>
           </div>
         </div>
-      </div>
+      </dialog>
 
       {/* New Folder Modal */}
       {isNewFolderOpen && (
         <div
+          role="presentation"
           className="fixed inset-0 z-60 flex items-center justify-center bg-cursor-ink/40 p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !isCreatingFolder) setIsNewFolderOpen(false);

@@ -18,7 +18,7 @@ from .presets import (
     infer_pipeline_mode_from_tools,
     normalize_stats_vector_config_for_pipeline_mode,
 )
-from .reports import BatchReportContext, write_batch_reports
+from .reports import BatchReportContext, cache_subject_stats, write_batch_reports
 from .runner import run_batch_pipeline, run_pipeline
 
 
@@ -149,16 +149,18 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
     total_images = [max(1 if mode == "file" else 0, len(init_files))]
     _save_job_summary(job_dir, total_images[0], image_states, "running")
 
-    stage_start_times: dict[str, float] = {}
+    stage_start_times: dict[tuple[str, str], float] = {}
 
     def progress_cb(stage: str, status: str, pct: float, msg: str) -> None:
         _log(job_dir, f"{status.upper()} {stage}: {msg}")
+        subj_match = re.match(r"^\[([^\]]+)\]", msg) if msg else None
+        subj_key = subj_match.group(1).strip() if subj_match else ""
         norm_status = status.lower()
         elapsed_sec = None
         if norm_status in ("start", "started", "running"):
-            stage_start_times[stage] = time.time()
+            stage_start_times[(subj_key, stage)] = time.time()
         elif norm_status in ("success", "done", "ok", "completed", "failed", "error", "stopped"):
-            start_t = stage_start_times.pop(stage, None)
+            start_t = stage_start_times.pop((subj_key, stage), None)
             if start_t is not None:
                 elapsed_sec = round(max(0.0, time.time() - start_t), 1)
         if elapsed_sec is None and msg:
@@ -169,10 +171,8 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
                 except Exception:
                     pass
         payload = {"stage": stage, "status": status, "pct": pct, "msg": msg}
-        if msg:
-            subj_match = re.match(r"^\[([^\]]+)\]", msg)
-            if subj_match:
-                payload["subject_id"] = subj_match.group(1).strip()
+        if subj_key:
+            payload["subject_id"] = subj_key
         if elapsed_sec is not None:
             payload["elapsed_sec"] = elapsed_sec
         _emit_event(job_dir, "progress", **payload)
@@ -228,6 +228,12 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
             for step in result.steps
         ]
 
+        status_val = "success" if result.success else ("stopped" if is_stopped else "failed")
+        try:
+            cache_status = "completed" if result.success else ("interrupted" if is_stopped else "failed")
+            cache_subject_stats(job_dir, result.subject_id, result.subject_dir, cache_status)
+        except Exception:
+            pass
         _emit_event(
             job_dir,
             "image_done",
@@ -238,12 +244,11 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
             duration_sec=result.duration_sec,
             idx=idx,
             total=total,
-            status="success" if result.success else ("stopped" if is_stopped else "failed"),
+            status=status_val,
             log_text="\n".join(
                 [f"[{step.stage}] {step.tool} - {_step_tag(step)} ({step.duration_sec:.1f}s)" for step in result.steps]
             ),
         )
-        status_val = "success" if result.success else ("stopped" if is_stopped else "failed")
         image_states[result.input_file] = status_val
         total_images[0] = max(total_images[0], total)
         _save_job_summary(job_dir, total_images[0], image_states, "running")
@@ -397,6 +402,7 @@ def _run_job(job_dir: Path, req: dict, is_lazy_watch: bool = False) -> int:
                 subject_id_map={input_file: subject_id},
                 dataset_root=dataset_root,
                 stats_vector_config=stats_vector_config,
+                job_dir=str(job_dir),
             )
         )
         image_done_cb(image_result, 1, 1)

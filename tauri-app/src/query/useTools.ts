@@ -100,6 +100,15 @@ export function usePullImageStream() {
   const queryClient = useQueryClient();
   const pullStreamState = useToolsStore((s) => s.pullStreamState);
 
+  useEffect(() => {
+    return () => {
+      if (activePullPollTimer != null) {
+        window.clearInterval(activePullPollTimer);
+        activePullPollTimer = null;
+      }
+    };
+  }, []);
+
   const startPolling = useCallback(
     (image: string, remote: unknown) => {
       stopPullPolling();

@@ -1,7 +1,6 @@
 import React, {type ReactNode, type ButtonHTMLAttributes} from 'react';
-import {ALERT, BUTTON, BADGE, inputCls, labelCls, statusPillClasses, statusDotClasses, type AlertSeverity} from '../lib/uiTokens';
+import {ALERT, BUTTON, inputCls, labelCls, statusPillClasses, statusDotClasses, type AlertSeverity} from '../lib/uiTokens';
 
-export {ALERT, BUTTON, BADGE, inputCls, labelCls, statusPillClasses, statusDotClasses};
 export type {AlertSeverity};
 
 export interface SelectOption {
@@ -88,7 +87,6 @@ export function CustomSelect({
 
       <button
         type="button"
-        role="button"
         aria-expanded={isOpen}
         aria-label={ariaLabel}
         disabled={disabled}

@@ -226,7 +226,7 @@ export const remoteEnvironmentResponseSchema = z.object({
   error: z.string().optional(),
 });
 
-export const remoteJobSummarySchema = z.object({
+export const remoteJobSummarySchema = z.looseObject({
   job_id: z.string().optional(),
   target: z.string(),
   state: z.string(),
@@ -243,7 +243,7 @@ export const remoteJobSummarySchema = z.object({
   input_files: z.array(z.string()).optional(),
   batch_summary: batchSummarySchema.optional(),
   run_request_summary: runRequestSummarySchema,
-}).passthrough();
+});
 
 export const remoteJobsResponseSchema = z.object({
   ok: z.boolean(),

@@ -48,6 +48,7 @@ export function OperatorConsoleLog(props: Props) {
     input_file: props.inputFile,
   }), [props.isServer, payloadKey, props.jobId, props.remoteJobDir, props.subjectId, props.inputFile]);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- recursive poll timer and AbortController are cleared in cleanup
   useEffect(() => {
     if (!expanded) return;
     let disposed = false;
@@ -90,11 +91,11 @@ export function OperatorConsoleLog(props: Props) {
         if (props.running) timer = setTimeout(() => void load(), 10000);
       } finally {
         pending = false;
-        if (!disposed) setBusy(false);
+        setBusy(false);
       }
     };
     void load();
-    return () => { disposed = true; controller.abort(); if (timer) clearTimeout(timer); };
+    return () => { disposed = true; controller.abort(); clearTimeout(timer); };
   }, [client, endpoint, payload, expanded, props.running, viewMode]);
 
   useEffect(() => {

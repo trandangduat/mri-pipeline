@@ -124,13 +124,17 @@ export function ToolsPage() {
     void refreshTools();
   }, [target, remoteResult.connected, remoteResult.config?.host, remoteResult.config?.port, remoteResult.config?.username, cachedImagesByKey, refreshTools, setLatestImages]);
 
+  const onPollTools = React.useEffectEvent(() => {
+    void refreshTools();
+  });
+
   useEffect(() => {
     if (!hasDownloading) return;
     const interval = setInterval(() => {
-      void refreshTools();
+      onPollTools();
     }, POLL_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [hasDownloading, refreshTools]);
+  }, [hasDownloading]);
 
   const isRefreshing = Boolean(busy.checkEnv || busy.refreshTools || isFetchingServerEnvironment);
 
@@ -565,7 +569,63 @@ export function ToolsPage() {
   );
 }
 
-export function ServerEnvironmentCards({
+export function ComputeSummaryBlock({
+  computeReady,
+  logicalCores,
+  ramText,
+  gpuSummary,
+  inspectionError,
+}: {
+  computeReady: boolean;
+  logicalCores: number | null | undefined;
+  ramText: string | null | undefined;
+  gpuSummary: string;
+  inspectionError: string;
+}) {
+  return (
+    <div className="mt-2 space-y-1 text-xs text-cursor-muted">
+      {computeReady ? (
+        <>
+          <div>{logicalCores ?? 'Unknown'} cores · {ramText ? `${ramText} RAM` : 'RAM unknown'}</div>
+          {gpuSummary ? (
+            <div className="truncate" title={gpuSummary}>{gpuSummary}</div>
+          ) : (
+            <div>No GPU detected</div>
+          )}
+        </>
+      ) : (
+        <div className="text-cursor-semantic-error">{inspectionError || 'Compute details unavailable'}</div>
+      )}
+    </div>
+  );
+}
+
+function EnvCardHeader({icon, title, ready}: {icon: React.ReactNode; title: string; ready: boolean}) {
+  return (
+    <div className="flex items-center justify-between mb-2.5">
+      <div className="flex items-center gap-2">
+        <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
+          {icon}
+        </div>
+        <span className="text-sm font-medium text-cursor-ink">{title}</span>
+      </div>
+      <span
+        role="img"
+        aria-label={ready ? 'Ready' : 'Not Ready'}
+        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+          ready
+            ? 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
+            : 'bg-cursor-semantic-error/10 text-cursor-semantic-error'
+        }`}
+      >
+        <span className={`h-1.5 w-1.5 rounded-full ${ready ? 'bg-cursor-semantic-success' : 'bg-cursor-semantic-error'}`} />
+        {ready ? 'Ready' : 'Not Ready'}
+      </span>
+    </div>
+  );
+}
+
+function ServerEnvironmentCards({
   environment,
   error,
   pending,
@@ -627,77 +687,28 @@ export function ServerEnvironmentCards({
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
       {/* Card 1: Resources */}
-      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-all">
+      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-colors">
         <div>
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
-                <Server className="h-4 w-4" />
-              </div>
-              <span className="text-sm font-medium text-cursor-ink">
-                Resources
-              </span>
-            </div>
-            <span
-              role="img"
-              aria-label={serverReady ? 'Ready' : 'Not Ready'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                serverReady
-                  ? 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
-                  : 'bg-cursor-semantic-error/10 text-cursor-semantic-error'
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${serverReady ? 'bg-cursor-semantic-success' : 'bg-cursor-semantic-error'}`} />
-              {serverReady ? 'Ready' : 'Not Ready'}
-            </span>
-          </div>
+          <EnvCardHeader icon={<Server className="h-4 w-4" />} title="Resources" ready={serverReady} />
 
           <div className="text-base font-semibold text-cursor-ink font-mono tracking-tight truncate" title={server?.hostname || ''}>
             {server?.hostname || inspectionError || 'Server unavailable'}
           </div>
 
-          <div className="mt-2 space-y-1 text-xs text-cursor-muted">
-            {computeReady ? (
-              <>
-                <div>{server?.logical_cores ?? 'Unknown'} cores · {ramText ? `${ramText} RAM` : 'RAM unknown'}</div>
-                {gpuSummary ? (
-                  <div className="truncate" title={gpuSummary}>{gpuSummary}</div>
-                ) : (
-                  <div>No GPU detected</div>
-                )}
-              </>
-            ) : (
-              <div className="text-cursor-semantic-error">{inspectionError || 'Compute details unavailable'}</div>
-            )}
-          </div>
+          <ComputeSummaryBlock
+            computeReady={computeReady}
+            logicalCores={server?.logical_cores}
+            ramText={ramText}
+            gpuSummary={gpuSummary}
+            inspectionError={inspectionError}
+          />
         </div>
       </div>
 
       {/* Card 2: Python */}
-      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-all">
+      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-colors">
         <div>
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
-                <PythonIcon className="h-4 w-4" />
-              </div>
-              <span className="text-sm font-medium text-cursor-ink">
-                Python
-              </span>
-            </div>
-            <span
-              role="img"
-              aria-label={pythonReady ? 'Ready' : 'Not Ready'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                pythonReady
-                  ? 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
-                  : 'bg-cursor-semantic-error/10 text-cursor-semantic-error'
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${pythonReady ? 'bg-cursor-semantic-success' : 'bg-cursor-semantic-error'}`} />
-              {pythonReady ? 'Ready' : 'Not Ready'}
-            </span>
-          </div>
+          <EnvCardHeader icon={<PythonIcon className="h-4 w-4" />} title="Python" ready={pythonReady} />
 
           <div className="text-base font-semibold text-cursor-ink tracking-tight truncate">
             {pythonReady
@@ -719,30 +730,9 @@ export function ServerEnvironmentCards({
       </div>
 
       {/* Card 3: Docker */}
-      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-all">
+      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-colors">
         <div>
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
-                <DockerIcon className="h-3.5 w-4.5" />
-              </div>
-              <span className="text-sm font-medium text-cursor-ink">
-                Docker
-              </span>
-            </div>
-            <span
-              role="img"
-              aria-label={dockerReady ? 'Ready' : 'Not Ready'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                dockerReady
-                  ? 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
-                  : 'bg-cursor-semantic-error/10 text-cursor-semantic-error'
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${dockerReady ? 'bg-cursor-semantic-success' : 'bg-cursor-semantic-error'}`} />
-              {dockerReady ? 'Ready' : 'Not Ready'}
-            </span>
-          </div>
+          <EnvCardHeader icon={<DockerIcon className="h-3.5 w-4.5" />} title="Docker" ready={dockerReady} />
 
           <div className="text-base font-semibold text-cursor-ink tracking-tight truncate">
             {dockerReady
@@ -791,6 +781,41 @@ function formatRam(value: number | null | undefined): string | null {
   return `${Math.round(value / (1024 ** 3))} GiB`;
 }
 
+function EnvLoadingSkeleton({kind}: {kind: 'cpu' | 'server'}) {
+  const items = [
+    {title: 'Resources', icon: kind === 'cpu' ? <Cpu className="h-4 w-4" /> : <Server className="h-4 w-4" />},
+    {title: 'Python', icon: <PythonIcon className="h-4 w-4" />},
+    {title: 'Docker', icon: <DockerIcon className="h-3.5 w-4.5" />},
+  ];
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {items.map(({title, icon}) => (
+        <div
+          key={title}
+          className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4"
+        >
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
+                  {icon}
+                </div>
+                <span className="text-sm font-medium text-cursor-ink">{title}</span>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium bg-cursor-primary/10 text-cursor-primary">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Checking
+              </span>
+            </div>
+            <div className="h-5 w-36 animate-pulse rounded bg-cursor-hairline mb-2" />
+            <div className="h-4 w-48 animate-pulse rounded bg-cursor-hairline/60" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function LocalEnvironmentCards({
   environment,
   error,
@@ -819,115 +844,34 @@ export function LocalEnvironmentCards({
     : 'Docker ready';
 
   if (pending) {
-    return (
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {[
-          {title: 'Resources', icon: 'cpu' as const},
-          {title: 'Python', icon: 'python' as const},
-          {title: 'Docker', icon: 'docker' as const},
-        ].map(({title, icon}) => (
-          <div
-            key={title}
-            className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4"
-          >
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
-                    {icon === 'cpu' ? <Cpu className="h-4 w-4" /> : icon === 'python' ? <PythonIcon className="h-4 w-4" /> : <DockerIcon className="h-3.5 w-4.5" />}
-                  </div>
-                  <span className="text-sm font-medium text-cursor-ink">
-                    {title}
-                  </span>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium bg-cursor-primary/10 text-cursor-primary">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  Checking
-                </span>
-              </div>
-              <div className="h-5 w-36 animate-pulse rounded bg-cursor-hairline mb-2" />
-              <div className="h-4 w-48 animate-pulse rounded bg-cursor-hairline/60" />
-            </div>
-          </div>
-        ))}
-      </div>
-    );
+    return <EnvLoadingSkeleton kind="cpu" />;
   }
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
       {/* Card 1: Resources */}
-      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-all">
+      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-colors">
         <div>
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
-                <Cpu className="h-4 w-4" />
-              </div>
-              <span className="text-sm font-medium text-cursor-ink">
-                Resources
-              </span>
-            </div>
-            <span
-              role="img"
-              aria-label={localReady ? 'Ready' : 'Not Ready'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                localReady
-                  ? 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
-                  : 'bg-cursor-semantic-error/10 text-cursor-semantic-error'
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${localReady ? 'bg-cursor-semantic-success' : 'bg-cursor-semantic-error'}`} />
-              {localReady ? 'Ready' : 'Not Ready'}
-            </span>
-          </div>
+          <EnvCardHeader icon={<Cpu className="h-4 w-4" />} title="Resources" ready={localReady} />
 
           <div className="text-base font-semibold text-cursor-ink font-mono tracking-tight truncate" title={hardware?.hostname || 'localhost'}>
             {hardware?.hostname || 'localhost'}
           </div>
 
-          <div className="mt-2 space-y-1 text-xs text-cursor-muted">
-            {computeReady ? (
-              <>
-                <div>{hardware?.logical_cores ?? 'Unknown'} cores · {ramText ? `${ramText} RAM` : 'RAM unknown'}</div>
-                {gpuSummary ? (
-                  <div className="truncate" title={gpuSummary}>{gpuSummary}</div>
-                ) : (
-                  <div>No GPU detected</div>
-                )}
-              </>
-            ) : (
-              <div className="text-cursor-semantic-error">{inspectionError || 'Compute details unavailable'}</div>
-            )}
-          </div>
+          <ComputeSummaryBlock
+            computeReady={computeReady}
+            logicalCores={hardware?.logical_cores}
+            ramText={ramText}
+            gpuSummary={gpuSummary}
+            inspectionError={inspectionError}
+          />
         </div>
       </div>
 
       {/* Card 2: Python */}
-      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-all">
+      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-colors">
         <div>
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
-                <PythonIcon className="h-4 w-4" />
-              </div>
-              <span className="text-sm font-medium text-cursor-ink">
-                Python
-              </span>
-            </div>
-            <span
-              role="img"
-              aria-label={pythonReady ? 'Ready' : 'Not Ready'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                pythonReady
-                  ? 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
-                  : 'bg-cursor-semantic-error/10 text-cursor-semantic-error'
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${pythonReady ? 'bg-cursor-semantic-success' : 'bg-cursor-semantic-error'}`} />
-              {pythonReady ? 'Ready' : 'Not Ready'}
-            </span>
-          </div>
+          <EnvCardHeader icon={<PythonIcon className="h-4 w-4" />} title="Python" ready={pythonReady} />
 
           <div className="text-base font-semibold text-cursor-ink tracking-tight truncate">
             {pythonReady ? pythonVersion : (inspectionError || 'Python unavailable')}
@@ -947,30 +891,9 @@ export function LocalEnvironmentCards({
       </div>
 
       {/* Card 3: Docker */}
-      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-all">
+      <div className="flex flex-col justify-between rounded-xl border border-cursor-hairline bg-cursor-surface-card p-4 transition-colors">
         <div>
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-cursor-primary/10 text-cursor-primary">
-                <DockerIcon className="h-3.5 w-4.5" />
-              </div>
-              <span className="text-sm font-medium text-cursor-ink">
-                Docker
-              </span>
-            </div>
-            <span
-              role="img"
-              aria-label={dockerReady ? 'Ready' : 'Not Ready'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                dockerReady
-                  ? 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
-                  : 'bg-cursor-semantic-error/10 text-cursor-semantic-error'
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${dockerReady ? 'bg-cursor-semantic-success' : 'bg-cursor-semantic-error'}`} />
-              {dockerReady ? 'Ready' : 'Not Ready'}
-            </span>
-          </div>
+          <EnvCardHeader icon={<DockerIcon className="h-3.5 w-4.5" />} title="Docker" ready={dockerReady} />
 
           <div className="text-base font-semibold text-cursor-ink tracking-tight truncate">
             {dockerReady ? dockerVersion : 'Docker unavailable'}

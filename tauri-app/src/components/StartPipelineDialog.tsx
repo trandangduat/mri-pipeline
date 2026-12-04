@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useEffectEvent, useState} from 'react';
 import {CheckCircle2, XCircle, Circle, Loader2, Download, AlertCircle, ArrowRight, Check} from 'lucide-react';
 import {cn} from '@/lib/utils';
 import {ModalPortal} from './ModalPortal';
@@ -140,16 +140,17 @@ export function StartPipelineDialog({
     }
   }, [atlasStream.status, atlasStream.packId]);
   // Allow Esc to cancel an in-flight preflight, or close when finished.
+  const handleEscape = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    if (complete) onClose();
+    else onCancel?.();
+  });
+
   useEffect(() => {
     if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (complete) onClose();
-      else onCancel?.();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, complete, onClose, onCancel]);
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [open]);
   if (!open) return null;
 
   const rawAtlasError = errorMessage || steps.find((s) => s.status === 'failed')?.detail || '';
@@ -174,6 +175,7 @@ export function StartPipelineDialog({
   return (
     <ModalPortal>
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-cursor-ink/30 p-3"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && complete) onClose();
@@ -235,7 +237,7 @@ export function StartPipelineDialog({
                                   {isDownloading ? (
                                     <div className="relative w-28 overflow-hidden bg-cursor-primary/10 px-3 py-1.5 text-center text-xs font-medium text-cursor-primary">
                                       <div
-                                        className="absolute inset-y-0 left-0 bg-cursor-primary/25 transition-all duration-300"
+                                        className="absolute inset-y-0 left-0 bg-cursor-primary/25 transition-[width] duration-300"
                                         style={{width: `${atlasStream.percent}%`}}
                                       />
                                       <span className="relative">{atlasStream.percent}%</span>

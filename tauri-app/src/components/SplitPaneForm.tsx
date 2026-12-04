@@ -98,6 +98,7 @@ export function SplitPaneForm({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onDoubleClick={onDoubleClick}
         className="group relative flex h-full w-4 cursor-col-resize items-center justify-center border-0 bg-transparent p-0 outline-hidden transition-colors"
       >

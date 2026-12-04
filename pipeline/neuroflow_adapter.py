@@ -62,22 +62,53 @@ MetricsCallback = Callable[[str, str, Optional[float], Optional[int], float, str
 
 LAZY_UPLOAD_TIMEOUT_SEC = 3600.0
 LAZY_UPLOAD_POLL_SEC = 1.0
+LAZY_UPLOAD_HEARTBEAT_TIMEOUT_SEC = 300.0
+LAZY_UPLOAD_PART_ACTIVE_SEC = 60.0
 
 
 def _wait_for_input_marker(
     input_file: str,
     should_stop: Callable[[], bool] | None,
     timeout_sec: float | None = None,
+    job_dir: str | Path | None = None,
 ) -> tuple[bool, str]:
     """Block until the lazy-upload `.ready` marker for `input_file` appears.
 
-    Returns (ok, message). ok=False on cancel/timeout.
+    Returns (ok, message). ok=False on cancel/timeout/heartbeat-loss.
     """
     deadline = time.monotonic() + (timeout_sec if timeout_sec is not None else LAZY_UPLOAD_TIMEOUT_SEC)
     marker = Path(str(input_file) + ".ready")
+    part_file = Path(str(input_file) + ".part")
+    hb_file = Path(job_dir) / ".client_heartbeat" if job_dir else None
+    all_done_file = Path(job_dir) / ".all_uploads_done" if job_dir else None
     while not marker.exists():
         if should_stop and should_stop():
             return False, "cancelled while waiting for input upload"
+        if (
+            hb_file is not None
+            and hb_file.exists()
+            and (all_done_file is None or not all_done_file.exists())
+        ):
+            now_wall = time.time()
+            part_active = False
+            try:
+                if part_file.exists() and (now_wall - part_file.stat().st_mtime) < LAZY_UPLOAD_PART_ACTIVE_SEC:
+                    part_active = True
+            except OSError:
+                pass
+            if not part_active:
+                try:
+                    hb_age = now_wall - hb_file.stat().st_mtime
+                    if hb_age > LAZY_UPLOAD_HEARTBEAT_TIMEOUT_SEC:
+                        try:
+                            (Path(job_dir) / "stop_requested").write_text(
+                                "client_heartbeat_lost\n", encoding="utf-8"
+                            )
+                        except OSError:
+                            pass
+                        return False, "paused: client heartbeat lost"
+                except OSError:
+                    pass
         if time.monotonic() > deadline:
             return False, f"timed out waiting for input upload marker: {marker}"
         time.sleep(LAZY_UPLOAD_POLL_SEC)
@@ -700,8 +731,55 @@ def run_neuroflow_batch(
         scheduled_gpus: tuple[object, ...],
     ) -> tuple[object, dict[str, object]]:
         if lazy_upload and context.input_for_stage(local_stage) is None:
-            ok, message = _wait_for_input_marker(context.input_file, should_stop)
+            ok, message = _wait_for_input_marker(context.input_file, should_stop, job_dir=job_dir)
             if not ok:
+                is_paused_or_stopped = (
+                    (should_stop and should_stop())
+                    or message.startswith("paused:")
+                    or message.startswith("cancelled")
+                )
+                if is_paused_or_stopped:
+                    interrupted_result = TaskResult(
+                        result_id=f"result-{launch.attempt_id}",
+                        task_id=str(launch.task_id),
+                        attempt_id=str(launch.attempt_id),
+                        execution_id=execution_id,
+                        status=ResultStatus.INTERRUPTED,
+                        exit_code=0,
+                        validation_passed=False,
+                        error=TaskError(
+                            category=ErrorCategory.INTERRUPTED,
+                            message=f"Input upload for {context.subject_id} {message}.",
+                        ),
+                        metrics=TaskMetrics(
+                            runtime_ms=None,
+                            peak_ram_mib=None,
+                            allocated_cpu_threads=int(launch.cpu_threads),
+                            execution_mode=launch.execution_mode,
+                            gpu_id=launch.gpu_id,
+                        ),
+                        finished_at=datetime.now(timezone.utc),
+                    )
+                    interrupted_obs = {
+                        "preset_id": preset_id,
+                        "profile_set_id": profile_set_id,
+                        "image_id": str(launch.image_id),
+                        "subject_id": context.subject_id,
+                        "stage_id": str(launch.stage_id),
+                        "local_stage": local_stage,
+                        "tool": context.config.selected_tools.get(local_stage, ""),
+                        "configuration_id": str(launch.configuration_id),
+                        "mode": str(launch.execution_mode.value),
+                        "cpu_threads": int(launch.cpu_threads),
+                        "gpu_id": launch.gpu_id or "",
+                        "runtime_ms": None,
+                        "peak_ram_mib": None,
+                        "peak_gpu_memory_mib": None,
+                        "exit_code": 0,
+                        "success": False,
+                        "error": f"Input upload for {context.subject_id} {message}.",
+                    }
+                    return interrupted_result, interrupted_obs
                 raise RuntimeError(
                     f"Input upload for {context.subject_id} {message}."
                 )
@@ -1159,6 +1237,7 @@ def run_neuroflow_batch(
             subject_id_map=subject_id_map,
             dataset_root=str(req.get("input_dir", "")),
             stats_vector_config=stats_vector_config,
+            job_dir=str(job_dir),
         )
     )
     try:

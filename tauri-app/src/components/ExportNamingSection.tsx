@@ -1,6 +1,7 @@
 import React, {useState, useMemo} from 'react';
-import {SlidersHorizontal, ChevronDown, RotateCcw, X} from 'lucide-react';
-import {BADGE, inputCls} from './ui';
+import {Info, ChevronRight, RotateCcw, X} from 'lucide-react';
+import {Tooltip, TooltipTrigger, TooltipContent, TooltipProvider} from '@/components/ui/tooltip';
+import {inputCls} from '../lib/uiTokens';
 import type {AppMetadata} from '../types/backend';
 import type {PipelineFormValues} from '../api/runConfig';
 import {selectedToolsFromForm} from '../api/runConfig';
@@ -87,7 +88,6 @@ export function ExportNamingSection({
   const pipelineMode = formValues.pipelineMode || 'Custom';
   const isCustom = pipelineMode === 'Custom';
 
-  // Compute active tools for stages
   const effectiveTools = useMemo(() => {
     if (!isCustom && metadata?.presets?.[pipelineMode]?.tools) {
       return metadata.presets[pipelineMode].tools;
@@ -95,13 +95,11 @@ export function ExportNamingSection({
     return selectedToolsFromForm(formValues);
   }, [isCustom, pipelineMode, metadata, formValues]);
 
-  // Available export items from backend metadata or fallback
   const allExportItems: ExportItemDef[] = useMemo(() => {
     const rawItems = metadata?.export_items || FALLBACK_EXPORT_ITEMS;
     return Object.values(rawItems);
   }, [metadata]);
 
-  // Filter items matching active stages
   const activeItems = useMemo(() => {
     return allExportItems.filter((item) => {
       const tool = effectiveTools[item.stage];
@@ -132,148 +130,127 @@ export function ExportNamingSection({
     setFormFields({exportCustomNames: {}});
   };
 
-  return (
-    <div className="rounded-lg border border-cursor-hairline bg-cursor-surface/30 transition-colors">
-      <label className="flex items-center justify-between gap-3 px-3 py-3 cursor-pointer">
-        <span className="min-w-0">
-          <span className="block text-xs font-medium text-cursor-ink">Export output images</span>
-          <span className="mt-0.5 block text-2xs text-cursor-muted">
-            Save additional image files in {formValues.exportFolder || 'exports'}/.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          checked={exportEnabled}
-          onChange={(e) => {
-            setFormField('exportEnabled', e.target.checked);
-            if (e.target.checked) setIsOpen(true);
-          }}
-          aria-label="Export output images"
-          className="peer sr-only"
-        />
-        <span
-          aria-hidden="true"
-          className="relative inline-flex h-5 w-9 shrink-0 rounded-full bg-cursor-muted/40 transition-colors peer-checked:bg-cursor-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-cursor-primary after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-4"
-        />
-      </label>
-      {exportEnabled && (
-        <>
-          {/* Compact Collapsible Header Bar */}
-          <button
-            type="button"
-            onClick={() => setIsOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between px-3 py-2 text-left text-cursor-ink transition-colors hover:bg-cursor-canvas-soft/50 border-t border-cursor-hairline"
-            aria-expanded={isOpen}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-cursor-primary flex-shrink-0" />
-              <span className="text-xs font-medium text-cursor-ink">
-                Output filenames
-              </span>
-              {customNamesCount > 0 ? (
-                <span className={`${BADGE.base} ${BADGE.primary} ml-1`}>{customNamesCount} Renamed</span>
-              ) : (
-                <span className={`${BADGE.base} ${BADGE.neutral} ml-1`}>Default</span>
-              )}
-            </div>
+  const exportFolderName = formValues.exportFolder || 'exports';
 
-            <div className="flex items-center gap-2">
+  return (
+    <TooltipProvider>
+      <div className="rounded-md border border-cursor-hairline bg-cursor-canvas-soft/40 p-3 grid gap-2">
+        <label className="flex cursor-pointer items-center gap-2">
+          <input
+            id="exportOutputImagesToggle"
+            type="checkbox"
+            checked={exportEnabled}
+            onChange={(e) => setFormField('exportEnabled', e.target.checked)}
+            className="h-4 w-4 accent-cursor-primary cursor-pointer flex-none"
+          />
+          <span className="text-sm font-medium text-cursor-ink">
+            Export output images
+          </span>
+          <Tooltip>
+            <TooltipTrigger
+              type="button"
+              className="inline-flex items-center justify-center text-cursor-muted hover:text-cursor-ink transition-colors cursor-help p-0.5"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              <Info className="h-3 w-3" />
+            </TooltipTrigger>
+            <TooltipContent side="top" align="center" className="max-w-xs text-xs leading-relaxed font-normal">
+              {`Save additional image files in ${exportFolderName}/.`}
+            </TooltipContent>
+          </Tooltip>
+        </label>
+
+        {exportEnabled && (
+          <div className="grid gap-2 pl-6">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setIsOpen((prev) => !prev)}
+                aria-expanded={isOpen}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-cursor-body hover:text-cursor-ink cursor-pointer transition-colors"
+              >
+                <ChevronRight
+                  className={`h-3.5 w-3.5 text-cursor-muted transition-transform duration-150 ${isOpen ? 'rotate-90' : ''}`}
+                />
+                <span>Customize filenames</span>
+                {customNamesCount > 0 && (
+                  <span className="text-cursor-primary font-medium">({customNamesCount} customized)</span>
+                )}
+              </button>
+
               {customNamesCount > 0 && (
-                <span
-                  role="button"
-                  tabIndex={0}
+                <button
+                  type="button"
                   onClick={handleResetDefaults}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.stopPropagation();
-                      handleResetDefaults(e as unknown as React.MouseEvent);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 text-2xs text-cursor-muted hover:text-cursor-primary px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1 text-xs text-cursor-muted hover:text-cursor-primary cursor-pointer transition-colors"
                   title="Reset all names to default"
                 >
-                  <RotateCcw className="h-2.5 w-2.5" />
-                  Reset
-                </span>
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset</span>
+                </button>
               )}
-              <ChevronDown
-                className={`h-3.5 w-3.5 text-cursor-muted transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-              />
             </div>
-          </button>
 
-          {/* Expanded Compact Naming Table */}
-          {isOpen && (
-            <fieldset className="m-0 min-w-0 border-0 border-t border-cursor-hairline px-3 py-2.5 space-y-1.5">
-              <p className="text-2xs text-cursor-muted">
-                Blank names use the default filenames.
-              </p>
-              {activeItems.length === 0 ? (
-                <p className="text-2xs text-cursor-muted py-1 italic">
-                  {isCustom
-                    ? 'Select tools in Pipeline Steps above to enable and rename output images.'
-                    : 'No exportable output images for this preset.'}
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  {activeItems.map((item) => {
+            {isOpen && (
+              <div className="grid gap-2 pt-1.5">
+                {activeItems.length === 0 ? (
+                  <p className="text-xs text-cursor-muted italic">
+                    {isCustom
+                      ? 'Select tools in Pipeline Steps above to enable and rename output images.'
+                      : 'No exportable output images for this preset.'}
+                  </p>
+                ) : (
+                  activeItems.map((item) => {
                     const currentCustom = customNames[item.id] || '';
+                    const ext =
+                      (formValues.exportCustomFormats?.[item.id] || formValues.exportDefaultFormat || '.nii.gz') === 'same'
+                        ? '(original)'
+                        : formValues.exportCustomFormats?.[item.id] || formValues.exportDefaultFormat || '.nii.gz';
 
                     return (
-                      <div
-                        key={item.id}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-3 py-1 border-b border-cursor-hairline-soft/60 last:border-0"
-                      >
-                        {/* Left: Label & Default Name */}
-                        <div className="flex items-center gap-1.5 min-w-0 sm:w-1/2">
-                          <span className="text-xs text-cursor-ink font-medium truncate" title={item.label}>
-                            {item.label}
-                          </span>
-                          <span className="text-[9.5px] font-mono text-cursor-muted/80 bg-cursor-surface-strong/40 border border-cursor-hairline-soft/80 px-1 py-0.5 rounded shrink-0 leading-none select-none">
-                            {item.default_name}
-                          </span>
-                        </div>
-
-                        {/* Right: Custom Name Input & Suffix */}
-                        <div className="flex items-center gap-1.5 sm:w-1/2 justify-end">
-                          <div className="relative flex-1 max-w-[240px] flex items-center">
+                      <div key={item.id} className="flex items-center justify-between gap-3">
+                        <span className="text-xs font-medium text-cursor-body truncate" title={item.label}>
+                          {item.label}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="relative w-48 sm:w-56">
                             <input
                               type="text"
                               value={currentCustom}
                               placeholder={item.default_name}
                               onChange={(e) => handleNameChange(item.id, e.target.value)}
-                              className={`${inputCls} h-6 text-xs font-mono px-2 pr-5 ${
-                                currentCustom ? 'border-cursor-primary/70 bg-cursor-primary/5 text-cursor-primary font-medium' : ''
+                              className={`${inputCls} h-8 text-xs font-mono pr-6 ${
+                                currentCustom ? 'border-cursor-primary/70 text-cursor-ink' : ''
                               }`}
                               title={`Custom filename for ${item.label}`}
                             />
-                            {currentCustom ? (
+                            {currentCustom && (
                               <button
                                 type="button"
                                 onClick={() => handleNameChange(item.id, '')}
-                                className="absolute right-1 text-cursor-muted hover:text-cursor-ink p-0.5 cursor-pointer"
+                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-cursor-muted hover:text-cursor-ink p-0.5 cursor-pointer"
                                 title="Reset to default name"
                               >
-                                <X className="h-2.5 w-2.5" />
+                                <X className="h-3 w-3" />
                               </button>
-                            ) : null}
+                            )}
                           </div>
-                          <span className="text-2xs font-mono text-cursor-muted shrink-0 select-none">
-                            {(formValues.exportCustomFormats?.[item.id] || formValues.exportDefaultFormat || '.nii.gz') === 'same'
-                              ? '(original format)'
-                              : (formValues.exportCustomFormats?.[item.id] || formValues.exportDefaultFormat || '.nii.gz')}
+                          <span className="w-12 text-xs font-mono text-cursor-muted shrink-0 select-none">
+                            {ext}
                           </span>
                         </div>
                       </div>
                     );
-                  })}
-                </div>
-              )}
-            </fieldset>
-          )}
-        </>
-      )}
-    </div>
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </TooltipProvider>
   );
 }

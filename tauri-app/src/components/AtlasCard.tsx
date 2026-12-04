@@ -25,6 +25,65 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function AtlasCardAction({
+  pack,
+  isCurrentDownloading,
+  isFailed,
+  isInstalled,
+  isRemoving,
+  onDownload,
+  onRemove,
+}: {
+  pack: AtlasPack;
+  isCurrentDownloading: boolean;
+  isFailed: boolean;
+  isInstalled: boolean;
+  isRemoving?: boolean | undefined;
+  onDownload: (packId: string) => void;
+  onRemove?: ((pack: AtlasPack) => void) | undefined;
+}) {
+  if (isCurrentDownloading) {
+    return (
+      <Button variant="ghost" disabled className="h-7 px-2.5 text-xs">
+        <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+        Downloading
+      </Button>
+    );
+  }
+  if (isFailed) {
+    return (
+      <Button
+        variant="base"
+        className="h-7 px-2.5 text-xs text-cursor-semantic-error border border-cursor-semantic-error/30 hover:bg-cursor-semantic-error/10"
+        onClick={() => onDownload(pack.id)}
+      >
+        <RotateCw className="mr-1 h-3 w-3" />
+        Retry
+      </Button>
+    );
+  }
+  if (isInstalled) {
+    return (
+      <Button
+        variant="ghost"
+        className="h-7 px-2.5 text-xs text-cursor-semantic-error hover:bg-cursor-semantic-error/10 hover:text-cursor-semantic-error cursor-pointer"
+        onClick={() => onRemove?.(pack)}
+        disabled={isRemoving}
+        title="Remove atlas files from disk"
+      >
+        {isRemoving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Trash2 className="mr-1 h-3 w-3" />}
+        Remove Atlas
+      </Button>
+    );
+  }
+  return (
+    <Button variant="primary" className="h-7 px-2.5 text-xs" onClick={() => onDownload(pack.id)}>
+      <Download className="mr-1 h-3 w-3" />
+      Download
+    </Button>
+  );
+}
+
 export function AtlasCard({
   pack,
   onDownload,
@@ -43,7 +102,7 @@ export function AtlasCard({
   );
 
   return (
-    <div className="flex flex-col justify-between rounded-lg border border-cursor-hairline bg-cursor-surface-card p-3 transition-all hover:border-cursor-hairline-strong hover:shadow-xs min-h-[170px]">
+    <div className="flex flex-col justify-between rounded-lg border border-cursor-hairline bg-cursor-surface-card p-3 transition-colors hover:border-cursor-hairline-strong hover:shadow-xs min-h-[170px]">
       <div>
         {/* Header: Icon + Name + Default Badge */}
         <div className="mb-2 flex items-start justify-between gap-2">
@@ -63,10 +122,10 @@ export function AtlasCard({
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold text-cursor-ink" title={pack.label}>
+              <span className="line-clamp-2 text-sm font-semibold leading-snug text-cursor-ink" title={pack.label}>
                 {pack.label}
               </span>
-              <span className="block truncate font-mono text-2xs text-cursor-muted-soft">
+              <span className="block truncate font-mono text-2xs text-cursor-muted-soft" title={pack.id}>
                 {pack.id}
               </span>
             </div>
@@ -86,7 +145,7 @@ export function AtlasCard({
         </div>
 
         {/* Description */}
-        <p className="mb-2.5 text-xs text-cursor-muted leading-relaxed line-clamp-2">
+        <p className="mb-2.5 text-xs text-cursor-muted leading-relaxed line-clamp-2" title={pack.description}>
           {pack.description}
         </p>
       </div>
@@ -115,7 +174,7 @@ export function AtlasCard({
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-cursor-canvas-soft">
               <div
-                className="h-full bg-cursor-primary transition-all duration-300"
+                className="h-full bg-cursor-primary transition-[width] duration-300"
                 style={{width: `${downloadState.percent}%`}}
               />
             </div>
@@ -147,45 +206,15 @@ export function AtlasCard({
           </div>
 
           <div>
-            {isCurrentDownloading ? (
-              <Button variant="ghost" disabled className="h-7 px-2.5 text-xs">
-                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                Downloading
-              </Button>
-            ) : isFailed ? (
-              <Button
-                variant="base"
-                className="h-7 px-2.5 text-xs text-cursor-semantic-error border border-cursor-semantic-error/30 hover:bg-cursor-semantic-error/10"
-                onClick={() => onDownload(pack.id)}
-              >
-                <RotateCw className="mr-1 h-3 w-3" />
-                Retry
-              </Button>
-            ) : isInstalled ? (
-              <Button
-                variant="ghost"
-                className="h-7 px-2.5 text-xs text-cursor-semantic-error hover:bg-cursor-semantic-error/10 hover:text-cursor-semantic-error cursor-pointer"
-                onClick={() => onRemove?.(pack)}
-                disabled={isRemoving}
-                title="Remove atlas files from disk"
-              >
-                {isRemoving ? (
-                  <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                ) : (
-                  <Trash2 className="mr-1 h-3 w-3" />
-                )}
-                Remove Atlas
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                className="h-7 px-2.5 text-xs"
-                onClick={() => onDownload(pack.id)}
-              >
-                <Download className="mr-1 h-3 w-3" />
-                Download
-              </Button>
-            )}
+            <AtlasCardAction
+              pack={pack}
+              isCurrentDownloading={isCurrentDownloading}
+              isFailed={isFailed}
+              isInstalled={isInstalled}
+              isRemoving={isRemoving}
+              onDownload={onDownload}
+              onRemove={onRemove}
+            />
           </div>
         </div>
       </div>

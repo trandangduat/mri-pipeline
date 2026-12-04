@@ -1,9 +1,11 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {useParams, useNavigate} from 'react-router';
 import {
+  AlertTriangle,
   ArrowLeft,
   BrainCircuit,
   Check,
+  CheckCircle2,
   ChevronRight,
   Clock,
   Copy,
@@ -15,6 +17,7 @@ import {
   List,
   Loader2,
   RefreshCw,
+  RotateCw,
   Search,
   Server,
   SlidersHorizontal,
@@ -81,6 +84,11 @@ import {ModalPortal} from '../components/ModalPortal';
 import {OperatorConsoleLog} from '../components/OperatorConsoleLog';
 import {ConfirmDialog} from '../components/ConfirmDialog';
 import {LazyUploadProgress} from '../components/LazyUploadProgress';
+import {
+  LazyDownloadProgress,
+  type LazyDownloadState,
+  type SubjectDownloadEntry,
+} from '../components/LazyDownloadProgress';
 import type {DownloadStep} from '../components/DownloadOutputsDialog';
 import {BackendClient, DEFAULT_BACKEND_URL} from '../api/client';
 
@@ -92,12 +100,12 @@ function selectedDialogPath(selected: unknown) {
 const EVENT_PAGE_SIZE = 10_000;
 const MAX_MODAL_METRICS_EVENTS = 10_000;
 
-export function canonicalJobId(id: string | null | undefined): string {
+function canonicalJobId(id: string | null | undefined): string {
   if (!id) return '';
   return id.startsWith('remote_') ? id.slice(7) : id;
 }
 
-export function matchesJobId(a: string | null | undefined, b: string | null | undefined): boolean {
+function matchesJobId(a: string | null | undefined, b: string | null | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   return canonicalJobId(a) === canonicalJobId(b);
@@ -158,7 +166,7 @@ export function BatchPieChart({
     return (
       <div className="relative flex items-center justify-center flex-none" style={chartStyle}>
         {hovered && (
-          <div className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded bg-cursor-ink px-2 py-0.75 text-2xs font-medium text-cursor-canvas shadow-md transition-all">
+          <div className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded bg-cursor-ink px-2 py-0.75 text-2xs font-medium text-cursor-canvas shadow-md transition-opacity">
             <div className="flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full" style={{backgroundColor: hovered.color}} />
               <span>{hovered.label}</span>
@@ -206,7 +214,7 @@ export function BatchPieChart({
         fill={seg.color}
         stroke="#ffffff"
         strokeWidth="1.5"
-        className="cursor-pointer transition-all duration-200 hover:opacity-85"
+        className="cursor-pointer transition-opacity duration-200 hover:opacity-85"
         onMouseEnter={() => setHovered({label: seg.label, color: seg.color})}
         onMouseLeave={() => setHovered(null)}
       />
@@ -216,7 +224,7 @@ export function BatchPieChart({
   return (
     <div className="relative flex items-center justify-center flex-none" style={chartStyle}>
       {hovered && (
-        <div className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded bg-cursor-ink px-2 py-0.75 text-2xs font-medium text-cursor-canvas shadow-md transition-all">
+        <div className="pointer-events-none absolute -top-7 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded bg-cursor-ink px-2 py-0.75 text-2xs font-medium text-cursor-canvas shadow-md transition-opacity">
           <div className="flex items-center gap-1.5">
             <span className="h-1.5 w-1.5 rounded-full" style={{backgroundColor: hovered.color}} />
             <span>{hovered.label}</span>
@@ -636,6 +644,7 @@ function JobsListView({
 
 export function JobsPage() {
   const latestJobs = useJobsStore((s) => s.latestJobs);
+  const remoteConnected = useRemoteStore((s) => s.connected);
   const hasLoadedInitialJobs = useJobsStore((s) => s.hasLoadedInitialJobs);
   const setHasLoadedInitialJobs = useJobsStore((s) => s.setHasLoadedInitialJobs);
 
@@ -716,6 +725,41 @@ export function JobsPage() {
   const [downloadFinalPath, setDownloadFinalPath] = useState<string | undefined>(undefined);
   const [downloadError, setDownloadError] = useState<string | undefined>(undefined);
   const [downloadRunning, setDownloadRunning] = useState(false);
+  const [lazyDownloadActive, setLazyDownloadActive] = useState(false);
+  const [lazyDownloadState, setLazyDownloadState] = useState<LazyDownloadState | null>(null);
+  const [retryingDownloadSubject, setRetryingDownloadSubject] = useState<string | null>(null);
+
+  const lazyDownloadBySubject = React.useMemo(() => {
+    const map = new Map<string, SubjectDownloadEntry>();
+    if (lazyDownloadState?.subjects) {
+      for (const entry of lazyDownloadState.subjects) {
+        map.set(entry.subject, entry);
+      }
+    }
+    return map;
+  }, [lazyDownloadState]);
+
+  const handleRetryLazyDownload = useCallback(
+    async (subjectId: string, jobId: string, remoteJobDir: string) => {
+      if (!jobId && !remoteJobDir) return;
+      setRetryingDownloadSubject(subjectId);
+      try {
+        const client = new BackendClient();
+        const payload = buildRemotePayload(usePipelineFormStore.getState().formValues);
+        await client.retryLazyDownload({
+          ...payload,
+          job_id: jobId,
+          remote_job_dir: remoteJobDir,
+          subject_id: subjectId,
+        });
+      } catch {
+        // poll will reflect current status
+      } finally {
+        setRetryingDownloadSubject(null);
+      }
+    },
+    [],
+  );
   const downloadAbortRef = useRef<AbortController | null>(null);
   const downloadPayloadRef = useRef<Record<string, unknown> | null>(null);
   // Sliding-window samples for files/sec + ETA (client-side; the stream only
@@ -1091,16 +1135,30 @@ export function JobsPage() {
           } else {
             if (newEvents.length > 0) {
               appendJobEvents(newEvents);
-              setReducedBatchImages((previous) => reduceBatchImages(previous, newEvents, targetJob || {}));
             }
+            setReducedBatchImages((previous) => {
+              const targetFiles = Array.isArray(targetJob?.input_files)
+                ? (targetJob.input_files as unknown[]).map(String)
+                : [];
+              const hasStaleLocalPaths =
+                isRemote &&
+                targetFiles.length > 0 &&
+                targetFiles.every((f) => f.startsWith('/')) &&
+                previous.some((img) => !img.input_file.startsWith('/'));
+              if (hasStaleLocalPaths) {
+                const allEvents = [...useJobsStore.getState().jobEvents];
+                return deriveBatchImages(allEvents, targetJob || {});
+              }
+              return newEvents.length > 0 ? reduceBatchImages(previous, newEvents, targetJob || {}) : previous;
+            });
             if (newLogText) {
               appendOutputText(newLogText);
             }
           }
           setDetailsNotice(notice);
-          setIsLoadingDetails(false);
-          setIsLoadingModalMetrics(false);
         }
+        setIsLoadingDetails((prev) => (seq === reqSeqRef.current ? false : prev));
+        setIsLoadingModalMetrics((prev) => (seq === reqSeqRef.current ? false : prev));
       }
     },
     [
@@ -1393,43 +1451,47 @@ export function JobsPage() {
     }
   }, [urlJobId, selectedJobId, setSelectedJobId]);
 
+  const onSelectedJobIdChange = React.useEffectEvent((nextJobId: string | null) => {
+    if (nextJobId) {
+      // A new job must not inherit the previous job's "last updated" label.
+      useJobsStore.getState().setLastDetailRefreshAt(null);
+      const jobs = (useJobsStore.getState().latestJobs || []) as Record<string, unknown>[];
+      const jobObj = jobs.find((j) => j && matchesJobId((j as {job_id?: string}).job_id, nextJobId)) as
+        Record<string, unknown> | undefined;
+      queueMicrotask(() => {
+        void loadJobDetails(nextJobId, jobObj, {resetUi: true});
+      });
+    } else {
+      queueMicrotask(() => {
+        setJobEvents([]);
+        setReducedBatchImages([]);
+        setOutputText('Log stream is idle.');
+        closeSubjectModal();
+        setIsLoadingDetails(false);
+      });
+    }
+  });
+
   // Load details ONLY when selectedJobId actually changes
   useEffect(() => {
     if (matchesJobId(prevSelectedJobIdRef.current, selectedJobId)) {
       return;
     }
     prevSelectedJobIdRef.current = selectedJobId;
+    onSelectedJobIdChange(selectedJobId);
+  }, [selectedJobId]);
 
-    if (selectedJobId) {
-      // A new job must not inherit the previous job's "last updated" label.
-      useJobsStore.getState().setLastDetailRefreshAt(null);
-      const jobs = (useJobsStore.getState().latestJobs || []) as Record<string, unknown>[];
-      const jobObj = jobs.find((j) => j && matchesJobId((j as {job_id?: string}).job_id, selectedJobId)) as
-        Record<string, unknown> | undefined;
-      queueMicrotask(() => {
-        void loadJobDetails(selectedJobId, jobObj, {resetUi: true});
-      });
-    } else {
-      queueMicrotask(() => {
-      setJobEvents([]);
-      setReducedBatchImages([]);
-        setOutputText('Log stream is idle.');
-        closeSubjectModal();
-        setIsLoadingDetails(false);
-      });
-    }
-  }, [closeSubjectModal, selectedJobId, loadJobDetails, setJobEvents, setOutputText]);
+  const onTriggerRefresh = React.useEffectEvent(() => {
+    if (backendDown || useUiStore.getState().busy.refreshJobs) return;
+    void refreshJobs();
+  });
 
-  // Initial mount auto-refresh if empty
+  // Always refresh jobs on mount (e.g. after switching back from Pipeline Configuration / SSH Reconnect)
+  // and whenever SSH connection state or server workspace changes.
   useEffect(() => {
-    if (hasInitialRefreshed.current) return;
     hasInitialRefreshed.current = true;
-    const jobs = Array.isArray(latestJobs) ? latestJobs : [];
-    if (jobs.length === 0) {
-      void refreshJobs();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    onTriggerRefresh();
+  }, [remoteConnected, formValues.host, formValues.port, formValues.username, formValues.workspace]);
 
   // Keyboard Escape listener to close subject modal
   useEffect(() => {
@@ -1479,6 +1541,11 @@ export function JobsPage() {
   //   manual path (no auto-reconnect). SSH-down still polls Local jobs; the
   //   remote leg is skipped inside refreshJobs until a manual retry.
   // Ticks never overlap: a tick while a refresh is in flight is skipped.
+  const onPollJobs = React.useEffectEvent(() => {
+    if (useUiStore.getState().busy.refreshJobs) return;
+    void refreshJobs();
+  });
+
   useEffect(() => {
     if (backendDown) {
       return;
@@ -1488,11 +1555,10 @@ export function JobsPage() {
     }
     const pollDelay = selectedJobId && normState === 'running' ? 10_000 : 20_000;
     const interval = setInterval(() => {
-      if (useUiStore.getState().busy.refreshJobs) return;
-      void refreshJobs();
+      onPollJobs();
     }, pollDelay);
     return () => clearInterval(interval);
-  }, [refreshJobs, selectedJobId, isTerminal, normState, backendDown]);
+  }, [selectedJobId, isTerminal, normState, backendDown]);
 
   const selectedTools = React.useMemo(() => {
     const snapshot = JSON.parse(jobSnapshot) as Record<string, unknown>;
@@ -1744,10 +1810,26 @@ export function JobsPage() {
 
   // Modal active subject
   const modalSubject = React.useMemo(() => {
-    const s = batchImages.find((img) => img.input_file === activeModalSubjectFile) || null;
-    activeModalSubjectIdRef.current = s?.subject_id || null;
-    return s;
+    return batchImages.find((img) => img.input_file === activeModalSubjectFile) || null;
   }, [batchImages, activeModalSubjectFile]);
+
+  useEffect(() => {
+    if (modalSubject) {
+      activeModalSubjectIdRef.current = modalSubject.subject_id || null;
+      return;
+    }
+    if (activeModalSubjectFile && batchImages.length > 0) {
+      const prevSubjectId = activeModalSubjectIdRef.current;
+      const bySubject = prevSubjectId
+        ? batchImages.find((img) => img.subject_id === prevSubjectId)
+        : undefined;
+      if (bySubject && bySubject.input_file !== activeModalSubjectFile) {
+        setActiveModalSubjectFile(bySubject.input_file);
+        return;
+      }
+    }
+    activeModalSubjectIdRef.current = null;
+  }, [modalSubject, activeModalSubjectFile, batchImages]);
 
   const modalEvents = React.useMemo(() => {
     const lifecycleEvents = safeEvents.filter((event) => event.kind !== 'metrics');
@@ -1808,22 +1890,22 @@ export function JobsPage() {
 
   const jobContainer = React.useMemo(() => {
     // 1. Look for active container names from currently running steps across batch subjects
-    const runningContainers: string[] = [];
+    const runningContainers = new Set<string>();
     for (const img of batchImages) {
       if (img.status === 'running') {
         const steps = deriveImageSteps(safeEvents, img, selectedTools, stageOrder, stageLabels);
         for (const s of steps) {
           if (s.status === 'running') {
             const cName = s.container_name || (s.tool && img.subject_id ? `mri-${img.subject_id}-${s.tool}` : '');
-            if (cName && !runningContainers.includes(cName)) {
-              runningContainers.push(cName);
+            if (cName) {
+              runningContainers.add(cName);
             }
           }
         }
       }
     }
-    if (runningContainers.length > 0) {
-      return runningContainers.join(', ');
+    if (runningContainers.size > 0) {
+      return Array.from(runningContainers).join(', ');
     }
 
     // 2. Look for the most recent container_name in safeEvents
@@ -1909,6 +1991,144 @@ export function JobsPage() {
   const stopBlockedReason = actionBlockedReason(isServerJob);
   const serverDownloadBlockedReason = isServerJob ? actionBlockedReason(true) : null;
 
+  const renderSubjectDownloadStrip = (dlEntry: SubjectDownloadEntry | undefined, compact = false) => {
+    if (!dlEntry) return null;
+    const isDone = dlEntry.state === 'done';
+    const isFailed = dlEntry.state === 'failed' || dlEntry.state === 'cancelled';
+    const isCleaning = dlEntry.state === 'cleaning';
+    const isSkipped = dlEntry.state === 'skipped';
+    const isPending = dlEntry.state === 'pending';
+    const pct = Math.round(isDone || isCleaning ? 100 : dlEntry.pct || 0);
+
+    if (compact) {
+      if (isDone) {
+        return (
+          <span
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+              dlEntry.warning
+                ? 'bg-cursor-semantic-warning/10 text-cursor-semantic-warning'
+                : 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
+            }`}
+            title={dlEntry.warning || (dlEntry.cleaned ? 'Saved locally & cleaned on server' : 'Saved locally')}
+          >
+            {dlEntry.warning ? <AlertTriangle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+            <span>{dlEntry.cleaned ? 'Saved & cleaned' : 'Saved locally'}</span>
+          </span>
+        );
+      }
+      if (isFailed) {
+        return (
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-flex items-center gap-1 rounded bg-cursor-semantic-error/10 px-1.5 py-0.5 text-[11px] font-medium text-cursor-semantic-error"
+              title={dlEntry.error || 'Download failed'}
+            >
+              <AlertTriangle className="h-3 w-3" />
+              <span>Download failed</span>
+            </span>
+            <button
+              type="button"
+              disabled={retryingDownloadSubject === dlEntry.subject}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleRetryLazyDownload(
+                  dlEntry.subject,
+                  String(job?.job_id || ''),
+                  String(job?.remote_job_dir || job?.job_dir || ''),
+                );
+              }}
+              className="inline-flex items-center gap-1 rounded border border-cursor-hairline bg-cursor-surface-card px-1.5 py-0.5 text-[11px] font-medium text-cursor-ink hover:bg-cursor-canvas-soft disabled:opacity-50"
+            >
+              <RotateCw className={`h-2.5 w-2.5 ${retryingDownloadSubject === dlEntry.subject ? 'animate-spin' : ''}`} />
+              <span>Retry</span>
+            </button>
+          </span>
+        );
+      }
+      if (isSkipped) {
+        return (
+          <span className="rounded bg-cursor-canvas-soft px-1.5 py-0.5 text-[11px] text-cursor-muted">
+            Skipped
+          </span>
+        );
+      }
+      return (
+        <span className="inline-flex items-center gap-1 rounded bg-cursor-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-cursor-primary tabular-nums">
+          <Download className="h-3 w-3" />
+          <span>{isCleaning ? 'Cleaning...' : isPending ? 'Queued' : `${pct}%`}</span>
+        </span>
+      );
+    }
+
+    if (isDone) {
+      return (
+        <div
+          className={`mt-2.5 -mx-3.5 -mb-3.5 flex items-center justify-center gap-1.5 border-t border-cursor-hairline-soft px-3 py-2 text-xs font-medium ${
+            dlEntry.warning
+              ? 'bg-cursor-semantic-warning/10 text-cursor-semantic-warning'
+              : 'bg-cursor-semantic-success/10 text-cursor-semantic-success'
+          }`}
+          title={dlEntry.warning || (dlEntry.cleaned ? 'Saved locally & cleaned on server' : 'Saved locally')}
+        >
+          {dlEntry.warning ? <AlertTriangle className="h-3.5 w-3.5 flex-none" /> : <CheckCircle2 className="h-3.5 w-3.5 flex-none" />}
+          <span>{dlEntry.cleaned ? 'Saved & cleaned' : 'Saved locally'}</span>
+        </div>
+      );
+    }
+
+    if (isFailed) {
+      return (
+        <div
+          className="mt-2.5 -mx-3.5 -mb-3.5 flex items-center justify-between gap-2 border-t border-cursor-semantic-error/20 bg-cursor-semantic-error/10 px-3 py-1.5 text-xs font-medium text-cursor-semantic-error"
+          title={dlEntry.error || 'Download failed'}
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+            <AlertTriangle className="h-3.5 w-3.5 flex-none" />
+            <span className="truncate">Download failed</span>
+          </span>
+          <button
+            type="button"
+            disabled={retryingDownloadSubject === dlEntry.subject}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleRetryLazyDownload(
+                dlEntry.subject,
+                String(job?.job_id || ''),
+                String(job?.remote_job_dir || job?.job_dir || ''),
+              );
+            }}
+            className="inline-flex items-center gap-1 rounded border border-cursor-hairline bg-cursor-surface-card px-2 py-0.5 text-[11px] font-medium text-cursor-ink hover:bg-cursor-canvas-soft flex-none disabled:opacity-50"
+          >
+            <RotateCw className={`h-3 w-3 ${retryingDownloadSubject === dlEntry.subject ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
+          </button>
+        </div>
+      );
+    }
+
+    if (isSkipped) {
+      return (
+        <div className="mt-2.5 -mx-3.5 -mb-3.5 flex items-center justify-center gap-1.5 border-t border-cursor-hairline-soft bg-cursor-canvas-soft px-3 py-2 text-xs text-cursor-muted">
+          <span>Skipped (failed on server)</span>
+        </div>
+      );
+    }
+
+    return (
+      <div className="mt-2.5 -mx-3.5 -mb-3.5 border-t border-cursor-hairline-soft bg-cursor-primary/5">
+        <div className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-cursor-primary">
+          <Download className="h-3.5 w-3.5 flex-none" />
+          <span>
+            {isCleaning ? 'Cleaning server...' : isPending ? 'Queued for download' : `Downloading... ${pct}%`}
+          </span>
+        </div>
+        <div className="h-[3px] w-full bg-cursor-primary/15">
+          <div className="h-full bg-cursor-primary transition-all" style={{width: `${pct}%`}} />
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-4 overflow-hidden text-cursor-ink p-6">
       {/* 0. Top Bar: Back Button + Status Badge + Job Title */}
@@ -1986,6 +2206,16 @@ export function JobsPage() {
             <LazyUploadProgress
               jobId={String(job?.job_id || '')}
               remoteJobDir={String(job?.remote_job_dir || job?.job_dir || '')}
+            />
+          )}
+
+          {/* Lazy download progress (Server target) */}
+          {String(job?.target) === 'Server' && (
+            <LazyDownloadProgress
+              jobId={String(job?.job_id || '')}
+              remoteJobDir={String(job?.remote_job_dir || job?.job_dir || '')}
+              onActiveChange={setLazyDownloadActive}
+              onStateChange={setLazyDownloadState}
             />
           )}
 
@@ -2242,17 +2472,22 @@ export function JobsPage() {
 
             {/* Action Buttons */}
             <div className="flex flex-col gap-1.5">
-              {isTerminal ? (
+              {isTerminal && isServerJob ? (
                 <Button
                   variant="default"
                   onClick={handleDownloadClick}
-                  disabled={downloadRunning || (isServerJob && serverDownloadBlockedReason !== null)}
-                  title={isServerJob ? serverDownloadBlockedReason || undefined : undefined}
-                  className="w-full h-8 bg-cursor-primary hover:bg-cursor-primary-active text-white font-medium text-xs shadow-none cursor-pointer"
+                  disabled={downloadRunning || lazyDownloadActive || serverDownloadBlockedReason !== null}
+                  title={
+                    lazyDownloadActive
+                      ? 'Lazy download is actively downloading outputs for this job'
+                      : serverDownloadBlockedReason || undefined
+                  }
+                  className="w-full h-8 bg-cursor-primary hover:bg-cursor-primary-active text-white font-medium text-xs shadow-none cursor-pointer disabled:bg-cursor-canvas-soft disabled:text-cursor-muted disabled:border disabled:border-cursor-hairline"
                 >
-                  <Download className="h-3.5 w-3.5 mr-1.5" /> Download Outputs
+                  <Download className="h-3.5 w-3.5 mr-1.5" />{' '}
+                  {lazyDownloadActive ? 'Auto-downloading...' : 'Download Outputs'}
                 </Button>
-              ) : (
+              ) : !isTerminal ? (
                 <Button
                   id="refreshJobsButton"
                   variant="default"
@@ -2270,7 +2505,7 @@ export function JobsPage() {
                     </>
                   )}
                 </Button>
-              )}
+              ) : null}
 
               {!isTerminal && (
                 <Button
@@ -2307,17 +2542,22 @@ export function JobsPage() {
                     </>
                   )}
                 </Button>
-              ) : (
+              ) : isServerJob ? (
                 <Button
                   variant="ghost"
                   onClick={handleDownloadClick}
-                  disabled={!job || !isTerminal || downloadRunning || (isServerJob && serverDownloadBlockedReason !== null)}
-                  title={isServerJob ? serverDownloadBlockedReason || undefined : undefined}
+                  disabled={!job || !isTerminal || downloadRunning || lazyDownloadActive || serverDownloadBlockedReason !== null}
+                  title={
+                    lazyDownloadActive
+                      ? 'Lazy download is actively downloading outputs for this job'
+                      : serverDownloadBlockedReason || undefined
+                  }
                   className="w-full h-8 border-cursor-hairline text-cursor-body bg-cursor-surface-card hover:bg-cursor-canvas-soft font-medium text-xs cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5 mr-1.5" /> Download Outputs
+                  <Download className="h-3.5 w-3.5 mr-1.5" />{' '}
+                  {lazyDownloadActive ? 'Auto-downloading...' : 'Download Outputs'}
                 </Button>
-              )}
+              ) : null}
             </div>
           </Card>
         ) : (
@@ -2556,11 +2796,18 @@ export function JobsPage() {
                               : 'text-cursor-muted font-medium';
 
                     return (
-                      <button
+                      <div
                         key={img.input_file}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setActiveModalSubjectFile(img.input_file)}
-                        className="group flex cursor-pointer flex-col justify-between rounded-lg border border-cursor-hairline bg-cursor-surface-card p-3.5 text-left hover:border-cursor-primary hover:bg-cursor-canvas-soft hover:shadow-xs focus:outline-none focus:ring-1 focus:ring-cursor-primary/30 min-h-[100px]"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveModalSubjectFile(img.input_file);
+                          }
+                        }}
+                        className="group flex cursor-pointer flex-col justify-between overflow-hidden rounded-lg border border-cursor-hairline bg-cursor-surface-card p-3.5 text-left hover:border-cursor-primary hover:bg-cursor-canvas-soft hover:shadow-xs focus:outline-none focus:ring-1 focus:ring-cursor-primary/30 min-h-[100px]"
                       >
                         {/* Card Header: Index Text & Status Badge */}
                         <div className="flex items-center justify-between gap-2 min-w-0">
@@ -2599,7 +2846,9 @@ export function JobsPage() {
                           </div>
                           <ChevronRight className="h-3.5 w-3.5 text-cursor-muted group-hover:text-cursor-primary flex-none ml-1" />
                         </div>
-                      </button>
+
+                        {renderSubjectDownloadStrip(lazyDownloadBySubject.get(img.subject_id))}
+                      </div>
                     );
                   });
                 })()}
@@ -2662,10 +2911,17 @@ export function JobsPage() {
                               : 'text-cursor-muted font-medium';
 
                     return (
-                      <button
+                      <div
                         key={img.input_file}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setActiveModalSubjectFile(img.input_file)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveModalSubjectFile(img.input_file);
+                          }
+                        }}
                         className="group flex items-center gap-3 cursor-pointer rounded-md border border-cursor-hairline bg-cursor-surface-card px-3 py-2 text-left hover:border-cursor-hairline-strong hover:bg-cursor-canvas-soft focus:outline-none focus:ring-1 focus:ring-cursor-primary/30"
                       >
                         <span className="text-xs font-semibold text-cursor-muted flex-none w-10">
@@ -2677,6 +2933,7 @@ export function JobsPage() {
                           </span>
                         </div>
                         <div className="flex items-center gap-4 flex-none">
+                          {renderSubjectDownloadStrip(lazyDownloadBySubject.get(img.subject_id), true)}
                           <div className="flex items-center gap-1.5">
                             <span className="text-3xs uppercase tracking-[0.06em] text-cursor-muted font-medium">Started:</span>
                             <span
@@ -2702,7 +2959,7 @@ export function JobsPage() {
                             {img.status === 'success' ? 'SUCCESS' : (img.status === 'stopped' || (img.status as string) === 'interrupted') ? 'STOPPED' : img.status.toUpperCase()}
                           </Badge>
                         </div>
-                      </button>
+                      </div>
                     );
                   });
                 })()}
@@ -2734,12 +2991,14 @@ export function JobsPage() {
       {modalSubject && (
         <ModalPortal>
         <div
+          role="presentation"
           className="fixed inset-0 z-50 bg-cursor-ink/35 backdrop-blur-[2px] flex items-center justify-center p-3"
-          onClick={closeSubjectModal}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeSubjectModal();
+          }}
         >
           <div
             className="relative bg-cursor-canvas border border-cursor-hairline rounded-xl w-[min(1360px,calc(100vw-1.5rem))] max-h-[92vh] flex flex-col shadow-none overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header: [status badge] [#idx + subject name] */}
             <div className="flex items-center justify-between border-b border-cursor-hairline px-4 py-3 bg-cursor-canvas flex-none">
@@ -3090,7 +3349,7 @@ function VerticalTimelineStepRow({
     <div className="relative grid grid-cols-[1.25rem_minmax(0,1fr)] gap-2.5">
       <div className="relative flex justify-center pt-3">
         {!isLast && <span className="absolute top-6 bottom-[-0.75rem] w-px bg-cursor-hairline" />}
-        <span className={`h-2.5 w-2.5 rounded-full flex-none transition-all ${dotClass}`} />
+        <span className={`h-2.5 w-2.5 rounded-full flex-none transition-colors ${dotClass}`} />
       </div>
       <div className={`rounded-md border p-2.5 transition-colors ${rowClass}`}>
         <div className="flex min-w-0 items-start justify-between gap-3">
@@ -3234,10 +3493,25 @@ function MetricSparkline({
               strokeWidth="1"
             />
           ))}
-          <polygon className="fill-cursor-primary/10" points={areaPoints} />
-          <polyline className="fill-none stroke-cursor-primary stroke-2" points={pointsStr} />
-          {safePoints.length > 1 && (
-            <circle cx={lastXPos} cy={lastYPos} r="3" className="fill-white stroke-cursor-primary stroke-2" />
+          {safePoints.length === 1 ? (
+            <>
+              <line
+                x1="0"
+                y1={lastYPos}
+                x2={width}
+                y2={lastYPos}
+                className="stroke-cursor-primary/50"
+                strokeWidth="1.5"
+                strokeDasharray="4 4"
+              />
+              <circle cx={width / 2} cy={lastYPos} r="4" className="fill-white stroke-cursor-primary stroke-2" />
+            </>
+          ) : (
+            <>
+              <polygon className="fill-cursor-primary/10" points={areaPoints} />
+              <polyline className="fill-none stroke-cursor-primary stroke-2" points={pointsStr} />
+              <circle cx={lastXPos} cy={lastYPos} r="3" className="fill-white stroke-cursor-primary stroke-2" />
+            </>
           )}
         </svg>
       </div>

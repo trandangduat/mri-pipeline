@@ -92,7 +92,7 @@ describe('workspace run config', () => {
     const names = {'reorientation.primary': 'scan.v2'};
     const forms = {...DEFAULT_FORM_VALUES, exportEnabled: false, exportFolder: 'custom',
       exportDefaultFormat: '.mgz', exportCustomNames: names, exportCustomFormats: {'segmentation.primary': 'same'}};
-    const saved = JSON.parse(JSON.stringify({export_config: buildExportConfig(forms)}));
+    const saved = structuredClone({export_config: buildExportConfig(forms)});
     usePipelineFormStore.getState().applyWorkspaceConfig(saved);
     const config = buildRunConfig(usePipelineFormStore.getState().formValues, null);
     expect(config.export_config).toEqual(saved.export_config);

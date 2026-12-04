@@ -146,7 +146,7 @@ export const usePipelineFormStore = create<PipelineFormState>((set) => ({
       const effectiveOutput = isServer ? (serverOutputDir || outputDir) : (outputDir || serverOutputDir);
       const isServerInput = nextFormValues.inputSource === 'Server';
       const effectiveInput = isServerInput ? (inputServerDir || inputPath) : inputPath;
-      nextFormValues.inputPath = effectiveInput;
+      nextFormValues.inputPath = isServerInput ? '' : inputPath;
       nextFormValues.outputDir = effectiveOutput;
       nextFormValues.serverOutputDir = isServer ? effectiveOutput : (serverOutputDir || outputDir);
       nextFormValues.inputServerDir = isServerInput ? effectiveInput : inputServerDir;
@@ -195,6 +195,10 @@ export const usePipelineFormStore = create<PipelineFormState>((set) => ({
       nextFormValues.neuroflowProfileFile = pipelineMode === 'Custom'
         ? String(workspace.neuroflow_profile_file || '')
         : neuroflowFiles.profile;
+      nextFormValues.lazyDownload = Boolean(workspace.lazy_download ?? false);
+      nextFormValues.lazyDownloadDir = String(workspace.lazy_download_dir || '');
+      nextFormValues.lazyDownloadDeleteServer =
+        workspace.lazy_download_delete_server !== undefined ? Boolean(workspace.lazy_download_delete_server) : true;
       if (Object.keys(workspaceTools).length > 0) {
         for (const [stage, toolKey] of Object.entries(workspaceTools)) {
           (nextFormValues as Record<string, unknown>)[`stage_${stage}`] = String(toolKey);

@@ -20,6 +20,9 @@ from .ssh_client import RemoteSSHClient
 
 UPLOAD_POLL_INTERVAL_SEC = 2.0
 PROGRESS_THROTTLE_SEC = 0.25
+HEARTBEAT_INTERVAL_SEC = 30.0
+UPLOAD_MAX_ATTEMPTS = 3
+UPLOAD_RETRY_BACKOFF_SEC = 0.5
 
 TERMINAL_STATES = {"ready", "failed", "cancelled"}
 
@@ -91,12 +94,16 @@ class LazyUploadOrchestrator:
     def _run(self) -> None:
         offset = 0
         last_progress = 0.0
+        last_heartbeat = 0.0
         try:
             while not self._cancel_event.is_set():
                 now = time.monotonic()
                 if now - last_progress >= PROGRESS_THROTTLE_SEC:
                     last_progress = now
                     self._drain_finished()
+                if self._pending_count() > 0 and (now - last_heartbeat >= HEARTBEAT_INTERVAL_SEC):
+                    last_heartbeat = now
+                    self._touch_heartbeat()
                 events, offset = self._read_events(offset)
                 for event in events:
                     if self._cancel_event.is_set():
@@ -109,10 +116,33 @@ class LazyUploadOrchestrator:
                         return
                 pending = self._pending_count()
                 if pending == 0 and self._all_scheduled() and self.is_terminal():
+                    self._mark_all_uploads_done()
                     return
                 time.sleep(UPLOAD_POLL_INTERVAL_SEC)
         finally:
             self._done_event.set()
+
+    def _touch_heartbeat(self) -> None:
+        touch_fn = getattr(self._runner, "touch_client_heartbeat", None)
+        if not callable(touch_fn):
+            return
+        try:
+            touch_fn()
+        except Exception as exc:
+            self.on_log(f"Lazy upload heartbeat failed: {exc}")
+
+    def _mark_all_uploads_done(self) -> None:
+        with self._lock:
+            all_ready = bool(self._state) and all(entry.get("state") == "ready" for entry in self._state.values())
+        if not all_ready:
+            return
+        mark_fn = getattr(self._runner, "mark_all_uploads_done", None)
+        if not callable(mark_fn):
+            return
+        try:
+            mark_fn()
+        except Exception as exc:
+            self.on_log(f"Lazy upload done marker failed: {exc}")
 
     def _read_events(self, offset: int) -> tuple[list[dict], int]:
         try:
@@ -148,20 +178,39 @@ class LazyUploadOrchestrator:
     def _upload_one(self, staging: str, local: str, handle: _UploadHandle) -> None:
         part = staging + ".part"
         try:
-            with RemoteSSHClient(self._ssh_config, self.on_log) as ssh:
-                parent = posixpath.dirname(staging)
-                if parent:
-                    ssh.mkdir_p(parent)
-                self._upload_path(ssh, local, part, staging, handle)
-                if handle.cancelled.is_set():
+            last_error = ""
+            for attempt in range(1, UPLOAD_MAX_ATTEMPTS + 1):
+                if handle.cancelled.is_set() or self._cancel_event.is_set():
                     raise RuntimeError("cancelled")
-                self._publish(ssh, part, staging)
-                ssh.write_text_file(staging + ".ready", local)
-            with self._lock:
-                self._state[staging] = {**self._state[staging], "pct": 100.0, "state": "ready"}
-            self.on_log(f"Uploaded: {local} -> {staging}")
+                try:
+                    with RemoteSSHClient(self._ssh_config, self.on_log) as ssh:
+                        parent = posixpath.dirname(staging)
+                        if parent:
+                            ssh.mkdir_p(parent)
+                        self._upload_path(ssh, local, part, staging, handle)
+                        if handle.cancelled.is_set():
+                            raise RuntimeError("cancelled")
+                        self._publish(ssh, part, staging)
+                        ssh.write_text_file(staging + ".ready", local)
+                    with self._lock:
+                        self._state[staging] = {**self._state[staging], "pct": 100.0, "state": "ready", "error": ""}
+                    self.on_log(f"Uploaded: {local} -> {staging}")
+                    return
+                except Exception as exc:
+                    if handle.cancelled.is_set() or self._cancel_event.is_set():
+                        raise
+                    last_error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+                    if attempt >= UPLOAD_MAX_ATTEMPTS:
+                        raise RuntimeError(last_error) from exc
+                    self.on_log(
+                        f"Upload attempt {attempt}/{UPLOAD_MAX_ATTEMPTS} failed for {local} ({last_error}), retrying..."
+                    )
+                    with self._lock:
+                        self._state[staging] = {**self._state[staging], "pct": 0.0}
+                    if handle.cancelled.wait(timeout=UPLOAD_RETRY_BACKOFF_SEC * attempt):
+                        raise RuntimeError("cancelled") from exc
         except Exception as exc:
-            message = str(exc)
+            message = str(exc) or type(exc).__name__
             with self._lock:
                 state = dict(self._state[staging])
                 cancelled = handle.cancelled.is_set()

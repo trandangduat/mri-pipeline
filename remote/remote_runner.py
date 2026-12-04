@@ -13,6 +13,7 @@ from typing import Callable
 import re
 
 from pipeline_runner import PROJECT_ROOT, _derive_subject_id, build_subject_id_map
+from pipeline.discovery import _discover_mri_files
 from pipeline.docker_ops import license_check_script, license_check_tool
 from pipeline.presets import PIPELINE_MODE_ALIASES, PRESET_CONFIGS
 from pipeline.registry import is_tool_enabled
@@ -137,6 +138,9 @@ class RemoteRunConfig:
     restart: bool = False
     lazy_watch: bool = False
     lazy_upload: bool = False
+    lazy_download: bool = False
+    lazy_download_dir: str = ""
+    lazy_download_delete_server: bool = True
     input_source: str = "Server"
     input_server_dir: str = ""
     pipeline_mode: str = "Custom"
@@ -688,6 +692,10 @@ class RemoteRunner:
                 staging_root = self.config.input_server_dir.strip() or posixpath.join("~/mri-uploads", self.job_id)
                 self._expanded_staging_root = ssh.expand_path(staging_root)
                 ssh.mkdir_p(self._expanded_staging_root)
+                ssh.write_text_file(
+                    self._job_child_path(ssh, ".client_heartbeat"),
+                    str(int(time.time())),
+                )
 
             self.on_log(f"Remote job: {self.remote_job_dir}")
             self.on_log("Preparing run configuration...")
@@ -747,6 +755,24 @@ class RemoteRunner:
         request = self._base_remote_input_request()
         rewritten = self._rewrite_inputs_for_lazy_upload(request)
         return dict(rewritten.get("source_paths", {}))
+
+    def touch_client_heartbeat(self) -> None:
+        if not self.remote_job_dir:
+            return
+        with RemoteSSHClient(self.config.ssh, lambda _line: None) as ssh:
+            ssh.write_text_file(
+                self._job_child_path(ssh, ".client_heartbeat"),
+                str(int(time.time())),
+            )
+
+    def mark_all_uploads_done(self) -> None:
+        if not self.remote_job_dir:
+            return
+        with RemoteSSHClient(self.config.ssh, lambda _line: None) as ssh:
+            ssh.write_text_file(
+                self._job_child_path(ssh, ".all_uploads_done"),
+                str(int(time.time())),
+            )
 
     def check_freesurfer_license(self) -> tuple[bool, str]:
         selected = license_check_tool(self.config.selected_tools)
@@ -812,6 +838,10 @@ class RemoteRunner:
             "input_mode": self.config.input_mode,
             "output_dir": self.config.output_dir,
             "download_subdir": self.config.download_subdir,
+            "staging_job_dir": self._expanded_staging_root,
+            "lazy_download": bool(self.config.lazy_download),
+            "lazy_download_dir": self.config.lazy_download_dir,
+            "lazy_download_delete_server": bool(self.config.lazy_download_delete_server),
         }
         ssh.write_text_file(remote_path, json.dumps(metadata, indent=2))
 
@@ -873,16 +903,20 @@ class RemoteRunner:
                 "input_dir": self.config.input_dir,
                 "subject_id_map": subject_id_map,
             }
-        if self.config.input_mode == "dir" and self.config.input_files:
-            ids = build_subject_id_map(self.config.input_files, self.config.input_dir)
-            for path in self.config.input_files:
-                subject_id_map[path] = ids.get(path, _derive_subject_id(path))
-            return {
-                "mode": "files",
-                "input_files": list(self.config.input_files),
-                "input_dir": self.config.input_dir,
-                "subject_id_map": subject_id_map,
-            }
+        if self.config.input_mode == "dir":
+            files = list(self.config.input_files)
+            if not files and self.config.lazy_upload and self.config.input_dir:
+                files = _discover_mri_files(self.config.input_dir, recursive=self.config.recursive)
+            if files:
+                ids = build_subject_id_map(files, self.config.input_dir)
+                for path in files:
+                    subject_id_map[path] = ids.get(path, _derive_subject_id(path))
+                return {
+                    "mode": "files",
+                    "input_files": files,
+                    "input_dir": self.config.input_dir,
+                    "subject_id_map": subject_id_map,
+                }
         return {
             "mode": "dir",
             "input_dir": self.config.input_dir,
@@ -929,6 +963,10 @@ class RemoteRunner:
             "neuroflow_machine_profile_id": self.config.neuroflow_machine_profile_id,
             "neuroflow_preset_file": self._job_child_path(ssh, "neuroflow_preset.yaml") if self.config.neuroflow_preset_file else "",
             "neuroflow_profile_file": self._job_child_path(ssh, "neuroflow_profile.yaml") if self.config.neuroflow_profile_file else "",
+            "staging_job_dir": self._expanded_staging_root,
+            "lazy_download": bool(self.config.lazy_download),
+            "lazy_download_dir": self.config.lazy_download_dir,
+            "lazy_download_delete_server": bool(self.config.lazy_download_delete_server),
         }
         ssh.write_text_file(remote_path, json.dumps(remote_request, indent=2))
 

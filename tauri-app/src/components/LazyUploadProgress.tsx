@@ -20,6 +20,7 @@ export function LazyUploadProgress({jobId, remoteJobDir}: {jobId: string; remote
   const [terminal, setTerminal] = React.useState(false);
   const [sawAny, setSawAny] = React.useState(false);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- recursive poll timer is cleared in cleanup
   React.useEffect(() => {
     if (!jobId || !remoteJobDir) return;
     let cancelled = false;
@@ -46,7 +47,7 @@ export function LazyUploadProgress({jobId, remoteJobDir}: {jobId: string; remote
     void poll();
     return () => {
       cancelled = true;
-      if (timer) window.clearTimeout(timer);
+      window.clearTimeout(timer);
     };
   }, [jobId, remoteJobDir, formValues]);
 

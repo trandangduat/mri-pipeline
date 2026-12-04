@@ -57,8 +57,20 @@ class RemoteJobService:
         self.runner_factory = runner_factory or _default_runner_factory
         self.register_remote_job = register_remote_job
         self._lazy_uploads: dict[str, object] = {}
+        self._lazy_downloads: dict[str, object] = {}
+        self._lazy_downloads_lock = threading.Lock()
         self._download_cancels: dict[str, threading.Event] = {}
         self._download_cancels_lock = threading.Lock()
+
+    @staticmethod
+    def _canonical_job_key(job_id: str = "", remote_job_dir: str = "") -> str:
+        raw = str(remote_job_dir or job_id or "").strip().rstrip("/")
+        if not raw:
+            return ""
+        base = raw.split("/")[-1]
+        if base.startswith("remote_"):
+            base = base[len("remote_"):]
+        return base
 
     def _download_cancel_key(self, data: dict[str, object]) -> str:
         job_id = str(data.get("job_id", "") or "").strip()
@@ -83,19 +95,226 @@ class RemoteJobService:
 
     # ------------------------------------------------------------- lazy upload
     def upload_state(self, data: dict[str, object]) -> dict[str, JsonValue]:
-        job_id = str(data.get("job_id", "")).strip()
-        orchestrator = self._lazy_uploads.get(job_id)
+        key = self._canonical_job_key(str(data.get("job_id", "")), str(data.get("remote_job_dir", "")))
+        orchestrator = self._lazy_uploads.get(key)
         if orchestrator is None:
-            return {"ok": False, "error": f"No active upload for {job_id}"}
+            return {"ok": False, "error": f"No active upload for {key or data.get('job_id', '')}"}
         return {"ok": True, "uploads": orchestrator.snapshot(), "terminal": orchestrator.is_terminal()}
 
     def upload_cancel(self, data: dict[str, object]) -> dict[str, JsonValue]:
-        job_id = str(data.get("job_id", "")).strip()
-        orchestrator = self._lazy_uploads.pop(job_id, None)
+        key = self._canonical_job_key(str(data.get("job_id", "")), str(data.get("remote_job_dir", "")))
+        orchestrator = self._lazy_uploads.pop(key, None)
         if orchestrator is None:
             return {"ok": True, "cancelled": False}
         orchestrator.cancel()
         return {"ok": True, "cancelled": True}
+
+    # ----------------------------------------------------------- lazy download
+    @staticmethod
+    def _lazy_download_state_dir() -> Path:
+        from app_backend import paths
+        return paths.jobs_root() / "lazy_downloads"
+
+    def _start_lazy_downloads(
+        self,
+        job_id: str,
+        runner,
+        *,
+        local_output_dir: str,
+        delete_on_server: bool,
+        delete_staged_input: bool,
+        staging_job_dir: str = "",
+        staged_input_map: dict[str, str] | None = None,
+        max_concurrent: int = 2,
+    ) -> None:
+        if not local_output_dir:
+            return
+        from remote.lazy_download import LazyDownloadOrchestrator, _safe_job_key
+
+        key = self._canonical_job_key(job_id, getattr(runner, "remote_job_dir", ""))
+        if not key:
+            return
+        state_file = self._lazy_download_state_dir() / f"{_safe_job_key(key)}.json"
+        try:
+            with self._lazy_downloads_lock:
+                if key in self._lazy_downloads:
+                    return
+                orchestrator = LazyDownloadOrchestrator(
+                    runner,
+                    job_id=job_id or f"remote_{key}",
+                    remote_job_dir=getattr(runner, "remote_job_dir", ""),
+                    remote_output_dir=getattr(runner, "remote_output_dir", "")
+                    or posixpath.join(getattr(runner, "remote_job_dir", ""), "outputs"),
+                    remote_workspace=str(getattr(runner.config, "remote_workspace", "") or ""),
+                    local_output_dir=local_output_dir,
+                    delete_on_server=delete_on_server,
+                    delete_staged_input=delete_staged_input,
+                    staging_job_dir=staging_job_dir,
+                    staged_input_map=staged_input_map,
+                    max_concurrent=max_concurrent,
+                    state_file=state_file,
+                    on_log=lambda line: print(f"[lazy-download] {line}", flush=True),
+                )
+                orchestrator.start()
+                self._lazy_downloads[key] = orchestrator
+        except Exception as exc:
+            print(f"[lazy-download] failed to start orchestrator: {exc}", flush=True)
+
+    def _resume_persisted_lazy_downloads(self, config: RemoteRunConfig) -> None:
+        import json
+        from remote.lazy_download import LazyDownloadOrchestrator, _safe_job_key
+
+        state_dir = self._lazy_download_state_dir()
+        if not state_dir.is_dir():
+            return
+        for state_path in state_dir.glob("*.json"):
+            try:
+                data = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            if (
+                str(data.get("host") or "") != config.ssh.host
+                or int(data.get("port") or 22) != int(config.ssh.port)
+                or str(data.get("username") or "") != config.ssh.username
+            ):
+                continue
+            if data.get("batch_reports_downloaded"):
+                continue
+            remote_job_dir = str(data.get("remote_job_dir") or "").strip()
+            job_id = str(data.get("job_id") or "").strip()
+            key = self._canonical_job_key(job_id, remote_job_dir)
+            if not key:
+                continue
+            with self._lazy_downloads_lock:
+                if key in self._lazy_downloads:
+                    continue
+            runner_cfg = replace(
+                config,
+                remote_workspace=str(data.get("remote_workspace") or config.remote_workspace),
+            )
+            runner = self.runner_factory(runner_cfg)
+            remote_out = str(data.get("remote_output_dir") or "")
+            if hasattr(runner, "attach_job"):
+                runner.attach_job(remote_job_dir, remote_out)
+            elif hasattr(runner, "remote_job_dir"):
+                runner.remote_job_dir = remote_job_dir
+                runner.remote_output_dir = remote_out
+            self._start_lazy_downloads(
+                job_id,
+                runner,
+                local_output_dir=str(data.get("local_output_dir") or ""),
+                delete_on_server=bool(data.get("delete_on_server", True)),
+                delete_staged_input=bool(data.get("delete_staged_input", False)),
+                staging_job_dir=str(data.get("staging_job_dir") or ""),
+                staged_input_map=dict(data.get("staged_input_map") or {}),
+                max_concurrent=int(runner_cfg.neuroflow_max_concurrent_tasks or 2),
+            )
+
+    def _read_persisted_lazy_download_snapshot(self, key: str) -> dict[str, JsonValue] | None:
+        import json
+        from remote.lazy_download import _safe_job_key
+
+        state_path = self._lazy_download_state_dir() / f"{_safe_job_key(key)}.json"
+        if not state_path.is_file():
+            return None
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        raw_subjects = data.get("subjects") if isinstance(data.get("subjects"), dict) else {}
+        subjects = [
+            {
+                "subject": sid,
+                "state": entry.get("state", "pending"),
+                "pct": entry.get("pct", 0.0),
+                "cleaned": bool(entry.get("cleaned", False)),
+                "warning": str(entry.get("warning") or ""),
+                "error": str(entry.get("error") or ""),
+            }
+            for sid, entry in sorted(raw_subjects.items())
+            if isinstance(entry, dict)
+        ]
+        done_count = sum(1 for s in subjects if s["state"] == "done")
+        failed_count = sum(1 for s in subjects if s["state"] == "failed")
+        skipped_count = sum(1 for s in subjects if s["state"] == "skipped")
+        batch_done = bool(data.get("batch_reports_downloaded", False))
+        return {
+            "job_id": str(data.get("job_id") or ""),
+            "remote_job_dir": str(data.get("remote_job_dir") or ""),
+            "local_output_dir": str(data.get("local_output_dir") or ""),
+            "delete_on_server": bool(data.get("delete_on_server", True)),
+            "delete_staged_input": bool(data.get("delete_staged_input", False)),
+            "active": False if batch_done else True,
+            "terminal": batch_done,
+            "job_finished": batch_done,
+            "batch_reports_downloaded": batch_done,
+            "reports_warning": "",
+            "done_count": done_count,
+            "failed_count": failed_count,
+            "skipped_count": skipped_count,
+            "total_count": len(subjects),
+            "subjects": subjects,
+        }
+
+    def lazy_download_state(self, data: dict[str, object]) -> dict[str, JsonValue]:
+        key = self._canonical_job_key(str(data.get("job_id", "")), str(data.get("remote_job_dir", "")))
+        if not key:
+            return {"ok": False, "error": "job_id or remote_job_dir is required"}
+        with self._lazy_downloads_lock:
+            orchestrator = self._lazy_downloads.get(key)
+        if orchestrator is None and data.get("host"):
+            parsed = parse_remote_config(data)
+            if not parsed.get("errors") and isinstance(parsed.get("config"), RemoteRunConfig):
+                self._resume_persisted_lazy_downloads(parsed["config"])  # type: ignore[arg-type]
+                with self._lazy_downloads_lock:
+                    orchestrator = self._lazy_downloads.get(key)
+        if orchestrator is not None:
+            return {"ok": True, **orchestrator.snapshot()}
+        persisted = self._read_persisted_lazy_download_snapshot(key)
+        if persisted is not None:
+            return {"ok": True, **persisted}
+        return {"ok": False, "error": f"No lazy download for {key}"}
+
+    def lazy_download_retry(self, data: dict[str, object]) -> dict[str, JsonValue]:
+        key = self._canonical_job_key(str(data.get("job_id", "")), str(data.get("remote_job_dir", "")))
+        subject_id = str(data.get("subject_id", "") or "").strip() or None
+        with self._lazy_downloads_lock:
+            orchestrator = self._lazy_downloads.get(key)
+        if orchestrator is None:
+            return {"ok": False, "error": f"No active lazy download for {key}"}
+        retried = orchestrator.retry(subject_id)
+        return {"ok": True, "retried": retried}
+
+    def lazy_download_cancel(self, data: dict[str, object]) -> dict[str, JsonValue]:
+        key = self._canonical_job_key(str(data.get("job_id", "")), str(data.get("remote_job_dir", "")))
+        with self._lazy_downloads_lock:
+            orchestrator = self._lazy_downloads.pop(key, None)
+        if orchestrator is None:
+            return {"ok": True, "cancelled": False}
+        orchestrator.cancel()
+        return {"ok": True, "cancelled": True}
+
+    def active_transfers(self) -> dict[str, JsonValue]:
+        upload_jobs = [
+            key for key, orch in list(self._lazy_uploads.items())
+            if hasattr(orch, "is_terminal") and not orch.is_terminal()
+        ]
+        with self._lazy_downloads_lock:
+            download_jobs = [
+                key for key, orch in list(self._lazy_downloads.items())
+                if hasattr(orch, "is_active") and orch.is_active()
+            ]
+        return {
+            "ok": True,
+            "active_uploads": len(upload_jobs),
+            "active_downloads": len(download_jobs),
+            "upload_jobs": upload_jobs,
+            "download_jobs": download_jobs,
+        }
 
     def upload_stage(self, data: dict[str, object]) -> dict[str, JsonValue]:
         import posixpath
@@ -189,6 +408,9 @@ class RemoteJobService:
             return
         from remote.lazy_upload import LazyUploadOrchestrator
 
+        key = self._canonical_job_key(job_id, getattr(runner, "remote_job_dir", ""))
+        if not key:
+            return
         try:
             orchestrator = LazyUploadOrchestrator(
                 runner,
@@ -197,7 +419,7 @@ class RemoteJobService:
                 on_log=lambda line: print(f"[lazy-upload] {line}", flush=True),
             )
             orchestrator.start()
-            self._lazy_uploads[job_id] = orchestrator
+            self._lazy_uploads[key] = orchestrator
         except Exception as exc:
             print(f"[lazy-upload] failed to start orchestrator: {exc}", flush=True)
 
@@ -350,6 +572,10 @@ class RemoteJobService:
             jobs = self.runner_factory(config).list_background_jobs()
         except Exception:
             return {"ok": False, "error": "Remote job listing failed"}
+        try:
+            self._resume_persisted_lazy_downloads(config)
+        except Exception:
+            pass
         return {"ok": True, "jobs": [dict(_job_summary(job), remote_workspace=str(config.remote_workspace or "")) for job in jobs]}
 
     def delete_job(self, data: dict[str, object]) -> dict[str, JsonValue]:
@@ -387,6 +613,7 @@ class RemoteJobService:
                 runner.attach_job(remote_job_dir)
             if not hasattr(runner, "request_pause"):
                 return {"ok": False, "error": "Remote job stopping is unavailable"}
+            self.upload_cancel({"job_id": str(data.get("job_id") or ""), "remote_job_dir": remote_job_dir})
             runner.request_pause()  # type: ignore[attr-defined]
             return {"ok": True, "accepted": True, "job_id": str(data.get("job_id") or remote_job_dir)}
         except Exception:
@@ -729,6 +956,9 @@ class RemoteJobService:
                 str(run_request.get("input_source", "")) == "Local"
                 and str(run_request.get("run_target", "")) == "Server"
             ),
+            lazy_download=bool(run_request.get("lazy_download", False)),
+            lazy_download_dir=str(run_request.get("lazy_download_dir", "") or ""),
+            lazy_download_delete_server=bool(run_request.get("lazy_download_delete_server", True)),
             input_source=str(run_request.get("input_source", "Server")),
             input_server_dir=str(run_request.get("input_server_dir", "")),
         )
@@ -811,6 +1041,7 @@ class RemoteJobService:
 
         job_id = f"remote_{remote_job_dir.split('/')[-1]}"
 
+        source_paths: dict[str, str] = {}
         if remote_config.lazy_upload and remote_config.neuroflow_enabled:
             try:
                 source_paths = runner.lazy_source_paths()
@@ -821,6 +1052,23 @@ class RemoteJobService:
                 runner,
                 source_paths=source_paths,
                 max_concurrent=int(remote_config.neuroflow_max_concurrent_tasks),
+            )
+
+        if remote_config.lazy_download and remote_config.lazy_download_dir:
+            staged_input_map = {
+                posixpath.basename(posixpath.dirname(staged)): staged
+                for staged in source_paths
+                if posixpath.basename(posixpath.dirname(staged))
+            }
+            self._start_lazy_downloads(
+                job_id,
+                runner,
+                local_output_dir=remote_config.lazy_download_dir,
+                delete_on_server=bool(remote_config.lazy_download_delete_server),
+                delete_staged_input=bool(remote_config.lazy_download_delete_server and remote_config.lazy_upload),
+                staging_job_dir=str(getattr(runner, "_expanded_staging_root", "") or ""),
+                staged_input_map=staged_input_map,
+                max_concurrent=int(remote_config.neuroflow_max_concurrent_tasks or 2),
             )
 
         if self.register_remote_job is not None:

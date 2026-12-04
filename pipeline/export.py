@@ -50,6 +50,19 @@ def _default_export_name(item_id: str, path: Path) -> str:
         return item["default_name"]
     return _strip_volume_extension(path.name)
 
+def _resolve_mri_convert_tool() -> tuple[str | None, str]:
+    """Return the first available FreeSurfer image key that provides mri_convert."""
+    last_err = ""
+    for key in ("mri_convert_fs7", "fs8_reduced54_reorientation"):
+        if key not in TOOL_DEFS:
+            continue
+        ok, err = require_image(key)
+        if ok:
+            return key, ""
+        last_err = err
+    return None, last_err
+
+
 def _copy_or_convert_export(src: Path, dst: Path, subject_dir: str, license_dir: str = "") -> tuple[bool, str]:
     dst.parent.mkdir(parents=True, exist_ok=True)
     if _volume_extension(src) == _volume_extension(dst):
@@ -83,10 +96,11 @@ def _copy_or_convert_export(src: Path, dst: Path, subject_dir: str, license_dir:
 
     # 1. Primary: Use FreeSurfer mri_convert with license mount (official tool)
     docker_err = ""
-    ok, err = require_image("mri_convert_fs7")
-    if ok:
+    convert_tool, err = _resolve_mri_convert_tool()
+    if convert_tool:
+        image = TOOL_DEFS[convert_tool]["image"]
         req = ExecutionRequest(
-            image=TOOL_DEFS["mri_convert_fs7"]["image"],
+            image=image,
             args=[],
             mounts=mounts,
             command=["bash", "-c", f"{cmd_prefix}mri_convert {shlex.quote('/subject/' + src_rel)} {shlex.quote('/subject/' + dst_rel)}"],
@@ -94,7 +108,7 @@ def _copy_or_convert_export(src: Path, dst: Path, subject_dir: str, license_dir:
         )
         res = LocalDockerExecutor().execute(req)
         if res.return_code == 0 and dst.is_file() and dst.stat().st_size:
-            _repair_host_permissions(str(subject_path), TOOL_DEFS["mri_convert_fs7"]["image"])
+            _repair_host_permissions(str(subject_path), image)
             return True, ""
         docker_err = res.output.strip()
     else:
@@ -164,8 +178,8 @@ def export_conversion_error(request: dict) -> str:
             return ""
     except Exception:
         pass
-    ok, error = require_image("mri_convert_fs7")
-    if not ok:
+    convert_tool, error = _resolve_mri_convert_tool()
+    if not convert_tool:
         return f"Image export needs nibabel or the FreeSurfer converter. {error}"
     license_path = Path(request.get("license_dir") or os.environ.get("FS_LICENSE") or "").expanduser()
     if not license_path.is_file() and not (license_path / "license.txt").is_file():
