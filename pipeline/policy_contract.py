@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import json
 
 INTEGRATION_VERSION = "1.0.0"
@@ -39,7 +40,9 @@ def default_configurations(value: object) -> dict[str, str]:
             raise ValueError(
                 "Baseline defaults must be a JSON object of stage IDs and configuration IDs"
             ) from error
-    if not isinstance(value, dict) or any(
+    if type(value).__name__ == "FrozenMap":
+        value = dict(value)
+    if not isinstance(value, Mapping) or any(
         not isinstance(k, str)
         or not isinstance(v, str)
         or not k.strip()

@@ -581,6 +581,15 @@ export function deriveBatchImages(events: PipelineEvent[] = [], job: AnyJob = {}
           started_at: startedAt,
         });
       }
+    } else if (kind === 'image_awaiting_input') {
+      const file = String(event.input_file || '');
+      const subjectId = String(event.subject_id || '');
+      if (file && subjectId) {
+        const existing = findMatchingImage(file, Number(event.idx || 0), subjectId);
+        if (existing) {
+          existing.subject_id = subjectId;
+        }
+      }
     } else if (kind === 'image_done') {
       const file = String(event.input_file || '');
       const idx = Number(event.idx || 1);
@@ -744,6 +753,15 @@ export function reduceBatchImages(
           status: 'running',
           started_at: startedAt,
         });
+      }
+    } else if (kind === 'image_awaiting_input') {
+      const file = String(event.input_file || '');
+      const subjectId = String(event.subject_id || '');
+      if (file && subjectId) {
+        const existing = findMatchingImage(file, Number(event.idx || 0), subjectId);
+        if (existing) {
+          existing.subject_id = subjectId;
+        }
       }
     } else if (kind === 'image_done') {
       const file = String(event.input_file || '');
@@ -910,7 +928,17 @@ const STAGE_KEYWORD_MAP: Record<string, string[]> = {
 export function isEventForImage(event: PipelineEvent, image: BatchImageItem | null): boolean {
   if (!image) return false;
   if (event.input_file) return String(event.input_file) === image.input_file;
-  if (event.subject_id) return String(event.subject_id) === image.subject_id;
+  if (event.subject_id) {
+    const evSubj = String(event.subject_id);
+    if (evSubj === image.subject_id) return true;
+    if (
+      image.subject_id &&
+      (evSubj.endsWith(`__${image.subject_id}`) || image.subject_id.endsWith(`__${evSubj}`))
+    ) {
+      return true;
+    }
+    return false;
+  }
   if (event.container_name) {
     const cName = String(event.container_name);
     if (image.subject_id && cName.includes(image.subject_id)) return true;

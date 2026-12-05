@@ -12,6 +12,15 @@ metadata:
   feature_set: all
   pipeline_mode: FastSurfer + Volume + Cortical Thickness
   default_profile_set: fastsurfer_all_default
+  baseline_default_configurations:
+    reorient_resize: cpu_1
+    subcortical_segmentation: cpu_1
+    template_registration: cpu_1
+    image_standardization: cpu_1
+    wm_segmentation: cpu_1
+    surface_reconstruction: cpu_1
+    surface_registration: cpu_1
+    statistics_atlas_mapping: cpu_1
   required_outputs:
   - cortical_thickness
   - cortical_volume

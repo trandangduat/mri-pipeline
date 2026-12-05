@@ -183,7 +183,7 @@ class LazyUploadOrchestrator:
                 if handle.cancelled.is_set() or self._cancel_event.is_set():
                     raise RuntimeError("cancelled")
                 try:
-                    with RemoteSSHClient(self._ssh_config, self.on_log) as ssh:
+                    with RemoteSSHClient(self._ssh_config, self.on_log, use_pool=False) as ssh:
                         parent = posixpath.dirname(staging)
                         if parent:
                             ssh.mkdir_p(parent)

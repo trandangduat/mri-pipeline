@@ -12,6 +12,10 @@ metadata:
   feature_set: volumetrics
   pipeline_mode: FreeSurfer 8 + Volume
   default_profile_set: freesurfer8_volumetrics_default
+  baseline_default_configurations:
+    reorient_resize: cpu_1
+    subcortical_segmentation: cpu_1
+    statistics_atlas_mapping: cpu_1
   required_outputs:
   - cortical_volume
   - subcortical_volume

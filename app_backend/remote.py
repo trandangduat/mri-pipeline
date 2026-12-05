@@ -279,11 +279,76 @@ class RemoteJobService:
             return {"ok": True, **persisted}
         return {"ok": False, "error": f"No lazy download for {key}"}
 
+    def _rehydrate_persisted_lazy_download(self, key: str):
+        import json
+        from remote.lazy_download import LazyDownloadOrchestrator, _safe_job_key
+
+        state_path = self._lazy_download_state_dir() / f"{_safe_job_key(key)}.json"
+        if not state_path.is_file():
+            return None
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        host = str(data.get("host") or "").strip()
+        username = str(data.get("username") or "").strip()
+        local_output_dir = str(data.get("local_output_dir") or "").strip()
+        remote_job_dir = str(data.get("remote_job_dir") or "").strip()
+        if not (host and username and local_output_dir and remote_job_dir):
+            return None
+        ssh_cfg = SSHConfig(
+            host=host,
+            port=int(data.get("port") or 22),
+            username=username,
+            key_path=str(data.get("key_path") or ""),
+        )
+        remote_ws = str(data.get("remote_workspace") or "")
+        runner_cfg = RemoteRunConfig(
+            ssh=ssh_cfg,
+            remote_python=str(data.get("remote_python") or "python3"),
+            remote_workspace=remote_ws,
+        )
+        runner = self.runner_factory(runner_cfg)
+        remote_out = str(data.get("remote_output_dir") or "")
+        if hasattr(runner, "attach_job"):
+            runner.attach_job(remote_job_dir, remote_out)
+        elif hasattr(runner, "remote_job_dir"):
+            runner.remote_job_dir = remote_job_dir
+            runner.remote_output_dir = remote_out
+        orchestrator = LazyDownloadOrchestrator(
+            runner,
+            job_id=str(data.get("job_id") or key),
+            remote_job_dir=remote_job_dir,
+            remote_output_dir=remote_out,
+            remote_workspace=remote_ws,
+            local_output_dir=local_output_dir,
+            delete_on_server=bool(data.get("delete_on_server", True)),
+            delete_staged_input=bool(data.get("delete_staged_input", False)),
+            staging_job_dir=str(data.get("staging_job_dir") or ""),
+            staged_input_map=dict(data.get("staged_input_map") or {}),
+            max_concurrent=2,
+            state_file=state_path,
+            on_log=lambda line: print(f"[lazy-download] {line}", flush=True),
+        )
+        if bool(data.get("batch_reports_downloaded", False)):
+            orchestrator._job_finished = True
+            orchestrator._done_event.set()
+        with self._lazy_downloads_lock:
+            existing = self._lazy_downloads.get(key)
+            if existing is not None:
+                return existing
+            self._lazy_downloads[key] = orchestrator
+        return orchestrator
+
     def lazy_download_retry(self, data: dict[str, object]) -> dict[str, JsonValue]:
         key = self._canonical_job_key(str(data.get("job_id", "")), str(data.get("remote_job_dir", "")))
         subject_id = str(data.get("subject_id", "") or "").strip() or None
         with self._lazy_downloads_lock:
             orchestrator = self._lazy_downloads.get(key)
+        if orchestrator is None and key:
+            orchestrator = self._rehydrate_persisted_lazy_download(key)
         if orchestrator is None:
             return {"ok": False, "error": f"No active lazy download for {key}"}
         retried = orchestrator.retry(subject_id)

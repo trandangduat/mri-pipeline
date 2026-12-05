@@ -13,6 +13,12 @@ metadata:
   feature_set: volumetrics
   pipeline_mode: FreeSurfer 7 + Volume
   default_profile_set: freesurfer7_volumetrics_default
+  baseline_default_configurations:
+    reorient_resize: cpu_1
+    template_registration: cpu_1
+    brain_extraction: cpu_1
+    subcortical_segmentation: cpu_1
+    statistics_atlas_mapping: cpu_1
   required_outputs:
   - subcortical_volume
   optional_outputs:

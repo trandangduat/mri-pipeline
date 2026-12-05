@@ -18,10 +18,25 @@ import tempfile
 
 LogCallback = Callable[[str], None]
 
+
+def win_long_path(path: str | Path) -> Path:
+    """Return a Windows extended-length Path (\\\\?\\...) so paths >260 chars work."""
+    p = Path(path)
+    if os.name != "nt":
+        return p
+    raw = str(p)
+    if raw.startswith("\\\\?\\"):
+        return p
+    resolved = os.path.abspath(raw)
+    if resolved.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + resolved[2:])
+    return Path("\\\\?\\" + resolved)
+
 # Max concurrent SSH channels (exec + sftp) per pooled transport. OpenSSH
 # defaults to MaxSessions 10; staying at 4 leaves headroom for the server-side
 # session itself and hardened servers with lower limits.
 MAX_CHANNELS_PER_CONNECTION = 4
+SFTP_TRANSFER_TIMEOUT_SEC = 60.0
 
 
 class PoolKey(NamedTuple):
@@ -795,6 +810,9 @@ class RemoteSSHClient:
         remote_path = self.expand_path(remote_path)
         self.mkdir_p(posixpath.dirname(remote_path))
         kwargs = {"callback": callback} if callback else {}
+        channel = self.sftp.get_channel()
+        if channel is not None:
+            channel.settimeout(SFTP_TRANSFER_TIMEOUT_SEC)
         try:
             self.sftp.put(str(local), remote_path, **kwargs)
         except OSError as exc:
@@ -853,7 +871,7 @@ class RemoteSSHClient:
 
     def download_dir(self, remote_dir: str, local_dir: str | Path) -> None:
         remote_dir = self.expand_path(remote_dir)
-        local_root = Path(local_dir)
+        local_root = win_long_path(local_dir)
         local_root.mkdir(parents=True, exist_ok=True)
         self._download_dir_recursive(remote_dir, local_root)
 
@@ -863,9 +881,9 @@ class RemoteSSHClient:
             self.sftp.stat(remote_file)
         except OSError:
             return False
-        local_path = Path(local_file)
+        local_path = win_long_path(local_file)
         local_path.parent.mkdir(parents=True, exist_ok=True)
-        self.on_log(f"Downloading file: {remote_file} -> {local_path}")
+        self.on_log(f"Downloading file: {remote_file} -> {local_file}")
         self.sftp.get(remote_file, str(local_path))
         return True
 
@@ -876,19 +894,23 @@ class RemoteSSHClient:
         callback=None,
     ) -> None:
         remote_file = self.expand_path(remote_file)
-        local_path = Path(local_file)
+        local_path = win_long_path(local_file)
         local_path.parent.mkdir(parents=True, exist_ok=True)
+        channel = self.sftp.get_channel()
+        if channel is not None:
+            channel.settimeout(SFTP_TRANSFER_TIMEOUT_SEC)
         try:
             self.sftp.get(remote_file, str(local_path), callback=callback)
         except OSError as exc:
             user_info = f" as user '{self.config.username}'" if self.config.username else ""
             if "Permission denied" in str(exc) or getattr(exc, "errno", None) == 13:
                 raise PermissionError(
-                    f"Permission denied downloading '{remote_file}' to '{local_path}'{user_info}."
+                    f"Permission denied downloading '{remote_file}' to '{local_file}'{user_info}."
                 ) from exc
-            raise OSError(f"Failed downloading '{remote_file}' to '{local_path}': {exc}") from exc
+            raise OSError(f"Failed downloading '{remote_file}' to '{local_file}': {exc}") from exc
 
     def _download_dir_recursive(self, remote_dir: str, local_dir: Path) -> None:
+        local_dir = win_long_path(local_dir)
         local_dir.mkdir(parents=True, exist_ok=True)
         for item in self.sftp.listdir_attr(remote_dir):
             remote_path = posixpath.join(remote_dir, item.filename)

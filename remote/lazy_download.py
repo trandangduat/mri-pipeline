@@ -21,7 +21,7 @@ import threading
 import time
 from pathlib import Path
 
-from .ssh_client import RemoteSSHClient
+from .ssh_client import RemoteSSHClient, win_long_path
 
 
 DOWNLOAD_POLL_INTERVAL_SEC = 2.0
@@ -427,14 +427,14 @@ class LazyDownloadOrchestrator:
         handle: _DownloadHandle,
         cleanup_only: bool,
     ) -> None:
-        local_root = Path(self.local_output_dir)
+        local_root = win_long_path(self.local_output_dir)
         local_final = local_root / subject_id
         local_part = local_root / f"{subject_id}.part"
         local_old = local_root / f"{subject_id}.old"
         warning_msg = ""
         cleaned = False
         try:
-            with RemoteSSHClient(self._ssh_config, self.on_log) as ssh:
+            with RemoteSSHClient(self._ssh_config, self.on_log, use_pool=False) as ssh:
                 expanded_out = posixpath.normpath(ssh.expand_path(self.remote_output_dir).rstrip("/"))
                 expanded_ws = posixpath.normpath(ssh.expand_path(self.remote_workspace).rstrip("/")) if self.remote_workspace else ""
                 remote_subject_dir = posixpath.normpath(posixpath.join(expanded_out, subject_id))
@@ -594,10 +594,10 @@ class LazyDownloadOrchestrator:
     def _download_batch_reports(self) -> None:
         if self._batch_reports_downloaded:
             return
-        local_root = Path(self.local_output_dir)
+        local_root = win_long_path(self.local_output_dir)
         local_root.mkdir(parents=True, exist_ok=True)
         try:
-            with RemoteSSHClient(self._ssh_config, self.on_log) as ssh:
+            with RemoteSSHClient(self._ssh_config, self.on_log, use_pool=False) as ssh:
                 expanded_out = posixpath.normpath(ssh.expand_path(self.remote_output_dir).rstrip("/"))
                 for csv_name in (
                     "stats_vectors_summary.csv",
