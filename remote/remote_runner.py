@@ -1518,7 +1518,12 @@ class RemoteRunner:
                 return json.loads(text)
             return export_console(files, payload, native) if export else public_response(read_console(files, payload, native))
 
-    def read_remote_log_since(self, offset: int = 0, max_bytes: int = 65536) -> tuple[str, int]:
+    def read_remote_log_since(
+        self,
+        offset: int = 0,
+        max_bytes: int = 65536,
+        tail: bool = False,
+    ) -> tuple[str, int]:
         if not self.remote_job_dir:
             return "", offset
         byte_limit = max(1, min(int(max_bytes), 1_000_000))
@@ -1529,12 +1534,26 @@ class RemoteRunner:
             for path in (remote_log, launcher_log):
                 try:
                     with ssh.sftp.open(path, "r") as f:
-                        f.seek(offset)
-                        data = f.read(byte_limit)
-                        fallback_offset = f.tell()
-                        if data:
-                            text = data.decode("utf-8", errors="replace") if isinstance(data, bytes) else str(data)
-                            return text, fallback_offset
+                        if tail:
+                            size = int(getattr(f.stat(), "st_size", 0) or 0)
+                            start = max(0, size - byte_limit)
+                            f.seek(start)
+                            data = f.read(byte_limit)
+                            fallback_offset = f.tell()
+                            if data:
+                                text = data.decode("utf-8", errors="replace") if isinstance(data, bytes) else str(data)
+                                if start > 0:
+                                    nl = text.find("\n")
+                                    if nl != -1:
+                                        text = text[nl + 1 :]
+                                return text, fallback_offset
+                        else:
+                            f.seek(offset)
+                            data = f.read(byte_limit)
+                            fallback_offset = f.tell()
+                            if data:
+                                text = data.decode("utf-8", errors="replace") if isinstance(data, bytes) else str(data)
+                                return text, fallback_offset
                 except OSError:
                     continue
             return "", fallback_offset

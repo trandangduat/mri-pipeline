@@ -379,6 +379,131 @@ fn open_append_log(path: &Path) -> Stdio {
         .unwrap_or_else(|_| Stdio::null())
 }
 
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+fn resolve_browse_dir_path(raw: &str, base_dir: Option<&str>) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    if cfg!(target_os = "windows") && trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        return None;
+    }
+
+    let expanded = if trimmed == "~" {
+        home_dir()?
+    } else if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        home_dir()?.join(rest)
+    } else {
+        PathBuf::from(trimmed)
+    };
+
+    let target_dir = if expanded.is_absolute() {
+        if expanded.is_dir() {
+            expanded
+        } else if expanded.is_file() {
+            expanded.parent()?.to_path_buf()
+        } else {
+            let mut cursor = expanded.parent();
+            loop {
+                match cursor {
+                    Some(p) if p.is_dir() => break p.to_path_buf(),
+                    Some(p) => cursor = p.parent(),
+                    None => return None,
+                }
+            }
+        }
+    } else {
+        let mut bases: Vec<PathBuf> = Vec::new();
+        let mut push_base = |candidate: PathBuf| {
+            if candidate.is_dir() && !bases.contains(&candidate) {
+                bases.push(candidate);
+            }
+        };
+
+        if let Some(b) = base_dir.map(str::trim).filter(|s| !s.is_empty()) {
+            push_base(PathBuf::from(b));
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            push_base(cwd.clone());
+            let mut anc = cwd.parent();
+            for _ in 0..3 {
+                if let Some(p) = anc {
+                    push_base(p.to_path_buf());
+                    anc = p.parent();
+                } else {
+                    break;
+                }
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                push_base(exe_dir.to_path_buf());
+            }
+        }
+
+        // Pass 1: exact directory or parent of exact file
+        let mut found: Option<PathBuf> = None;
+        for base in &bases {
+            let candidate = base.join(&expanded);
+            if candidate.is_dir() {
+                found = Some(candidate);
+                break;
+            }
+            if candidate.is_file() {
+                if let Some(parent) = candidate.parent() {
+                    found = Some(parent.to_path_buf());
+                    break;
+                }
+            }
+        }
+
+        // Pass 2: nearest existing ancestor within a base (deeper than base itself)
+        if found.is_none() {
+            'outer: for base in &bases {
+                let candidate = base.join(&expanded);
+                let mut cursor = candidate.parent();
+                while let Some(p) = cursor {
+                    if p == base.as_path() || !p.starts_with(base) {
+                        break;
+                    }
+                    if p.is_dir() {
+                        found = Some(p.to_path_buf());
+                        break 'outer;
+                    }
+                    cursor = p.parent();
+                }
+            }
+        }
+
+        // Pass 3: fallback to first existing base
+        match found.or_else(|| bases.into_iter().next()) {
+            Some(dir) => dir,
+            None => return None,
+        }
+    };
+
+    let canonical = fs::canonicalize(&target_dir).unwrap_or(target_dir);
+    let mut s = canonical.to_string_lossy().into_owned();
+    if cfg!(target_os = "windows") {
+        if let Some(unc_rest) = s.strip_prefix(r"\\?\UNC\") {
+            s = format!(r"\\{unc_rest}");
+        } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+            s = rest.to_string();
+        }
+    }
+    Some(s)
+}
+
+#[tauri::command]
+fn resolve_browse_dir(path: String, base_dir: Option<String>) -> Option<String> {
+    resolve_browse_dir_path(&path, base_dir.as_deref())
+}
+
 #[cfg(test)]
 #[allow(clippy::manual_find)]
 fn find_resource_backend_root(resources: PathBuf) -> Option<PathBuf> {
@@ -441,7 +566,7 @@ pub fn run() {
             app.manage(sidecar);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![backend_token])
+        .invoke_handler(tauri::generate_handler![backend_token, resolve_browse_dir])
         .run(tauri::generate_context!())
         .expect("error while running MRI Pipeline Tauri application");
 }

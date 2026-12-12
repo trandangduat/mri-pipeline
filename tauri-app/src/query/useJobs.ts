@@ -106,8 +106,19 @@ export function useReadLocalMetricsMutation() {
 export function useReadLocalLogMutation() {
   const client = useClient();
   return useMutation({
-    mutationFn: ({jobId, offset, maxBytes, signal}: {jobId: string; offset?: number; maxBytes?: number; signal?: AbortSignal}) =>
-      client.readLocalLog(jobId, offset, maxBytes, signal),
+    mutationFn: ({
+      jobId,
+      offset,
+      maxBytes,
+      signal,
+      tail,
+    }: {
+      jobId: string;
+      offset?: number;
+      maxBytes?: number;
+      signal?: AbortSignal;
+      tail?: boolean;
+    }) => client.readLocalLog(jobId, offset, maxBytes, signal, tail),
   });
 }
 

@@ -113,10 +113,17 @@ export class BackendClient {
     );
   }
 
-  async readLocalLog(jobId: string, offset = 0, maxBytes = 65536, signal?: AbortSignal): Promise<LogResponse> {
+  async readLocalLog(
+    jobId: string,
+    offset = 0,
+    maxBytes = 65536,
+    signal?: AbortSignal,
+    tail = false,
+  ): Promise<LogResponse> {
+    const tailParam = tail ? '&tail=1' : '';
     return logResponseSchema.parse(
       await this.request(
-        `/jobs/local/log?job_id=${encodeURIComponent(jobId)}&offset=${offset}&max_bytes=${maxBytes}`,
+        `/jobs/local/log?job_id=${encodeURIComponent(jobId)}&offset=${offset}&max_bytes=${maxBytes}${tailParam}`,
         {method: 'GET', signal: signal ?? null},
       ),
     );
@@ -194,7 +201,7 @@ export class BackendClient {
   }
 
   async readRemoteLog(
-    payload: RemotePayload & {job_id?: string; remote_job_dir?: string; offset?: number; max_bytes?: number},
+    payload: RemotePayload & {job_id?: string; remote_job_dir?: string; offset?: number; max_bytes?: number; tail?: boolean},
     signal?: AbortSignal,
     timeoutMs?: number,
   ): Promise<LogResponse> {

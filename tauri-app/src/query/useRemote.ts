@@ -108,6 +108,7 @@ export function useReadRemoteLogMutation() {
         remote_job_dir?: string;
         offset?: number;
         max_bytes?: number;
+        tail?: boolean;
         signal?: AbortSignal;
         timeoutMs?: number;
       },

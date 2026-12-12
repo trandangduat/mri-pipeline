@@ -16,7 +16,7 @@ import {
   Check,
   CheckCircle2,
 } from 'lucide-react';
-import {open as openDialog} from '@tauri-apps/plugin-dialog';
+import {openLocalDialog} from '../lib/localBrowse';
 import {useLocalBrowseMutation, useRemoteBrowseMutation, useUploadStageMutation, useRemoteMkdirMutation} from '../query/useRemote';
 import {Button, Alert} from './ui';
 import {inputCls} from '../lib/uiTokens';
@@ -24,7 +24,7 @@ import {ModalPortal} from './ModalPortal';
 import type {RemoteBrowseEntry, RemoteBrowseResponse} from '../types/backend';
 import type {RemotePayload} from '../api/runConfig';
 
-function selectedDialogPath(selected: Awaited<ReturnType<typeof openDialog>>): string {
+function selectedDialogPath(selected: Awaited<ReturnType<typeof openLocalDialog>>): string {
   if (Array.isArray(selected)) return selected[0] || '';
   return selected || '';
 }
@@ -218,7 +218,11 @@ export function DualPaneTransferModal({
   // Local folder picker dialog fallback
   const handleLocalBrowseDialog = async () => {
     try {
-      const selected = await openDialog({directory: true, multiple: false});
+      const selected = await openLocalDialog({
+        directory: true,
+        multiple: false,
+        currentPath: leftManualPath || leftPath,
+      });
       const path = selectedDialogPath(selected);
       if (path) {
         setLeftManualPath(path);

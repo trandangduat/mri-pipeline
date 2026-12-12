@@ -130,19 +130,56 @@ class LocalJobProgressService:
 
         return {"ok": True, "events": [], "warnings": [], "next_offset": max(0, offset)}
 
-    def read_log(self, job_id: str, offset: int = 0, max_bytes: int = 65536) -> dict[str, JsonValue]:
+    def read_log(
+        self,
+        job_id: str,
+        offset: int = 0,
+        max_bytes: int = 65536,
+        tail: bool = False,
+    ) -> dict[str, JsonValue]:
         job_dir = self._job_dir(job_id)
         if job_dir is None:
             return {"ok": False, "error": "Local job not found"}
 
-        log_path = _safe_child_file(job_dir, "run.log")
+        log_path: Path | None = None
+        for fname in ("run.log", "launcher.log"):
+            candidate = _safe_child_file(job_dir, fname)
+            if candidate is None:
+                return {"ok": False, "error": "Progress file is not safe"}
+            try:
+                if candidate.exists() and candidate.stat().st_size > 0:
+                    log_path = candidate
+                    break
+            except OSError:
+                continue
+
         if log_path is None:
-            return {"ok": False, "error": "Progress file is not safe"}
-        if not log_path.exists():
             return {"ok": True, "text": "", "next_offset": max(0, offset), "truncated": False}
 
-        start = max(0, int(offset))
         byte_limit = max(1, min(int(max_bytes), 1_000_000))
+        if tail:
+            try:
+                file_size = log_path.stat().st_size
+            except OSError:
+                return {"ok": True, "text": "", "next_offset": 0, "truncated": False}
+            start = max(0, file_size - byte_limit)
+            with log_path.open("rb") as handle:
+                handle.seek(start)
+                data = handle.read(byte_limit)
+                next_offset = handle.tell()
+            text = data.decode("utf-8", errors="replace")
+            if start > 0:
+                nl = text.find("\n")
+                if nl != -1:
+                    text = text[nl + 1 :]
+            return {
+                "ok": True,
+                "text": text,
+                "next_offset": next_offset,
+                "truncated": start > 0,
+            }
+
+        start = max(0, int(offset))
         with log_path.open("rb") as handle:
             handle.seek(start)
             data = handle.read(byte_limit)

@@ -5,7 +5,7 @@ import {
   SlidersHorizontal, Eye, EyeOff, Layers, Plus, Check, X, Search, BarChart3, RefreshCw,
   Info, FileText, Server, ArrowRight, ArrowUp, ArrowDown, ArrowUpDown
 } from 'lucide-react';
-import {open} from '@tauri-apps/plugin-dialog';
+import {openLocalDialog} from '../lib/localBrowse';
 import {Panel, Button, Alert, CustomSelect} from '../components/ui';
 import {BADGE, inputCls, labelCls} from '../lib/uiTokens';
 import {EMPTY_STAGE_VIOLATIONS, validateStageTools} from '../lib/stageValidation';
@@ -33,7 +33,7 @@ function browseJsonFile(inputRef: React.RefObject<HTMLInputElement | null>) {
   if (inputRef.current) inputRef.current.click();
 }
 
-function selectedDialogPath(selected: Awaited<ReturnType<typeof open>>) {
+function selectedDialogPath(selected: Awaited<ReturnType<typeof openLocalDialog>>) {
   if (Array.isArray(selected)) return selected[0] || '';
   return selected || '';
 }
@@ -294,8 +294,9 @@ export function PipelineStepsSection() {
               icon={<FolderOpen className="h-3.5 w-3.5" />}
               onClick={async () => {
                 try {
-                  const selected = await open({
+                  const selected = await openLocalDialog({
                     multiple: false,
+                    currentPath: licensePath,
                     filters: [{name: 'License', extensions: ['txt']}],
                   });
                   const path = selectedDialogPath(selected);
@@ -707,8 +708,9 @@ export function AdvancedSettingsSection() {
   ) => {
     const kind = field === 'neuroflowPresetFile' ? 'preset' : 'profile';
     try {
-      const selected = await open({
+      const selected = await openLocalDialog({
         multiple: false,
+        currentPath: String(formValues[field] || ''),
         filters: [{name: 'NeuroFLOW configuration', extensions: ['yaml', 'yml', 'json']}],
       });
       const path = selectedDialogPath(selected);
@@ -1912,8 +1914,9 @@ export function InputOutputSection() {
 
   const handleLocalBrowseFile = async () => {
     try {
-      const selected = await open({
+      const selected = await openLocalDialog({
         multiple: false,
+        currentPath: String(formValues.inputPath || ''),
         filters: [{name: 'MRI Images', extensions: ['nii', 'nii.gz', 'mgz', 'mgh', 'dcm', 'ima']}],
       });
       const path = selectedDialogPath(selected);
@@ -1927,7 +1930,11 @@ export function InputOutputSection() {
 
   const handleLocalBrowseFolder = async () => {
     try {
-      const selected = await open({directory: true, multiple: false});
+      const selected = await openLocalDialog({
+        directory: true,
+        multiple: false,
+        currentPath: String(formValues.inputPath || ''),
+      });
       const path = selectedDialogPath(selected);
       if (path) {
         setFormFields({inputPath: path, additionalInputPaths: '', batchImageCount: undefined, batchScanMode: undefined});
@@ -1947,7 +1954,11 @@ export function InputOutputSection() {
 
   const handleLocalBrowseOutputDir = async () => {
     try {
-      const selected = await open({directory: true, multiple: false});
+      const selected = await openLocalDialog({
+        directory: true,
+        multiple: false,
+        currentPath: String(formValues.outputDir || ''),
+      });
       const path = selectedDialogPath(selected);
       if (path) {
         setFormField('outputDir', path);
@@ -1959,7 +1970,11 @@ export function InputOutputSection() {
 
   const handleBrowseLazyDownloadDir = async () => {
     try {
-      const selected = await open({directory: true, multiple: false});
+      const selected = await openLocalDialog({
+        directory: true,
+        multiple: false,
+        currentPath: String(formValues.lazyDownloadDir || ''),
+      });
       const path = selectedDialogPath(selected);
       if (path) {
         setFormField('lazyDownloadDir', path);

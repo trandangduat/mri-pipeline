@@ -22,10 +22,11 @@ interface Props {
   subjectId: string;
   inputFile: string;
   remotePayload: object;
+  defaultExpanded?: boolean;
 }
 
 export function OperatorConsoleLog(props: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(props.defaultExpanded));
   const [viewMode, setViewMode] = useState<'summary' | 'detailed'>('summary');
   const [search, setSearch] = useState('');
   const [visibleText, setVisibleText] = useState('');

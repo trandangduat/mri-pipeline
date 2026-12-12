@@ -7,7 +7,7 @@ import {
   Loader2,
   Info,
 } from 'lucide-react';
-import {open} from '@tauri-apps/plugin-dialog';
+import {openLocalDialog} from '../lib/localBrowse';
 import {toast} from 'sonner';
 import {Tooltip, TooltipTrigger, TooltipContent, TooltipProvider} from '@/components/ui/tooltip';
 import {Panel, Button, Alert, CustomSelect} from './ui';
@@ -42,7 +42,7 @@ function formatHostKeyChangedMessage(info: SshHostKeyInfo, fallback?: string): s
   return lines.join(' ');
 }
 
-function selectedDialogPath(selected: Awaited<ReturnType<typeof open>>) {
+function selectedDialogPath(selected: Awaited<ReturnType<typeof openLocalDialog>>) {
   if (Array.isArray(selected)) return selected[0] || '';
   return selected || '';
 }
@@ -239,9 +239,10 @@ export function RuntimeSection() {
 
   const browseSshKeyPath = async () => {
     try {
-      const selected = await open({
+      const selected = await openLocalDialog({
         multiple: false,
         directory: false,
+        currentPath: String(formValues.key_path || ''),
         title: 'Select SSH key',
       });
       const path = selectedDialogPath(selected);

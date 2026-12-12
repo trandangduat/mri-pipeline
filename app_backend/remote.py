@@ -741,12 +741,14 @@ class RemoteJobService:
         self._adapt_workspace_for_job(config, remote_job_dir)
         offset = _int_val(data.get("offset"), 0)
         max_bytes = _int_val(data.get("max_bytes"), 65536)
+        tail_raw = data.get("tail")
+        tail = tail_raw if isinstance(tail_raw, bool) else str(tail_raw or "").lower() in ("1", "true", "yes")
         try:
             runner = self.runner_factory(config)
             if remote_job_dir and hasattr(runner, "remote_job_dir"):
                 runner.remote_job_dir = remote_job_dir
             if hasattr(runner, "read_remote_log_since"):
-                text, next_offset = runner.read_remote_log_since(offset=offset, max_bytes=max_bytes)
+                text, next_offset = runner.read_remote_log_since(offset=offset, max_bytes=max_bytes, tail=tail)
                 return {"ok": True, "text": text, "next_offset": next_offset, "truncated": False}
             return {"ok": True, "text": "", "next_offset": offset, "truncated": False}
         except Exception as exc:

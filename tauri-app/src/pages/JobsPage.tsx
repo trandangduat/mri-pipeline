@@ -665,7 +665,14 @@ export function JobsPage() {
   const appendJobEvents = useJobsStore((s) => s.appendJobEvents);
   const setOutputText = useJobsStore((s) => s.setOutputText);
   const appendOutputText = useJobsStore((s) => s.appendOutputText);
+  const outputText = useJobsStore((s) => s.outputText);
   const appendOutput = useJobsStore((s) => s.appendOutput);
+
+  const [failureLogExpanded, setFailureLogExpanded] = useState<boolean>(true);
+  const [isLoadingFailureLog, setIsLoadingFailureLog] = useState<boolean>(false);
+  const [failureLogError, setFailureLogError] = useState<string | null>(null);
+  const failureLogLoadedForRef = useRef<string | null>(null);
+  const failureLogPreRef = useRef<HTMLPreElement | null>(null);
 
   const [isLoadingDetails, setIsLoadingDetails] = useState<boolean>(false);
   const [detailsNotice, setDetailsNotice] = useState<{type: 'error' | 'info'; message: string} | null>(null);
@@ -1533,6 +1540,98 @@ export function JobsPage() {
   );
   const isTerminal = ['completed', 'failed', 'stopped'].includes(displayMeta.status_reconciled);
 
+  const fetchFailureLog = useCallback(
+    async (targetId: string, targetJob: Record<string, unknown> | null) => {
+      if (!targetId) return;
+      const isRemote =
+        String(targetJob?.target || '').toLowerCase() === 'server' || targetId.startsWith('remote_');
+      setIsLoadingFailureLog(true);
+      setFailureLogError(null);
+      try {
+        let text = '';
+        if (isRemote) {
+          const remotePayload = buildRemotePayload(formValues);
+          const remoteJobDir = String(targetJob?.remote_job_dir || targetJob?.job_dir || targetId);
+          const inferredWorkspace = remoteJobDir.startsWith('/') ? remoteJobDir.replace(/\/[^/]+$/, '') : '';
+          const jobWorkspace = String(targetJob?.remote_workspace || inferredWorkspace || '');
+          if (jobWorkspace) remotePayload.workspace = jobWorkspace;
+          const res = await readRemoteLogAsync({
+            ...remotePayload,
+            remote_job_dir: remoteJobDir,
+            job_id: targetId,
+            offset: 0,
+            max_bytes: 65536,
+            tail: true,
+            timeoutMs: REMOTE_DETAIL_TIMEOUT_MS,
+          });
+          if (res?.ok === false && res?.error) {
+            setFailureLogError(res.error);
+          }
+          text = res?.text || '';
+        } else {
+          const res = await readLogAsync({
+            jobId: targetId,
+            offset: 0,
+            maxBytes: 65536,
+            tail: true,
+          });
+          if (res?.ok === false && res?.error) {
+            setFailureLogError(res.error);
+          }
+          text = res?.text || '';
+        }
+        setOutputText(text ? capLogLines(text) : '');
+      } catch (err: unknown) {
+        setFailureLogError(err instanceof Error ? err.message : 'Failed to load failure log.');
+      } finally {
+        setIsLoadingFailureLog(false);
+      }
+    },
+    [formValues, readLogAsync, readRemoteLogAsync, setOutputText],
+  );
+
+  useEffect(() => {
+    failureLogLoadedForRef.current = null;
+    setFailureLogError(null);
+    setFailureLogExpanded(true);
+  }, [selectedJobId]);
+
+  useEffect(() => {
+    if (
+      selectedJobId &&
+      displayMeta.status_reconciled === 'failed' &&
+      failureLogLoadedForRef.current !== selectedJobId
+    ) {
+      failureLogLoadedForRef.current = selectedJobId;
+      const parsedJob = JSON.parse(jobSnapshot) as Record<string, unknown>;
+      void fetchFailureLog(selectedJobId, Object.keys(parsedJob).length > 0 ? parsedJob : null);
+    }
+  }, [selectedJobId, displayMeta.status_reconciled, jobSnapshot, fetchFailureLog]);
+
+  useEffect(() => {
+    if (failureLogExpanded && failureLogPreRef.current) {
+      failureLogPreRef.current.scrollTop = failureLogPreRef.current.scrollHeight;
+    }
+  }, [outputText, failureLogExpanded]);
+
+  const failedEventErrors = React.useMemo(() => {
+    const seen = new Set<string>();
+    const messages: string[] = [];
+    for (const ev of safeEvents) {
+      const isErr =
+        ev.success === false ||
+        String(ev.status || '').toLowerCase() === 'failed' ||
+        String(ev.kind || '').toLowerCase() === 'error';
+      if (!isErr) continue;
+      const msg = String(ev.error || ev.message || '').trim();
+      if (msg && !seen.has(msg)) {
+        seen.add(msg);
+        messages.push(msg);
+      }
+    }
+    return messages;
+  }, [safeEvents]);
+
   // Adaptive polling:
   // - If looking at a running job: poll every 10s with lightweight delta fetch
   // - If looking at a terminal job: do not poll (paused)
@@ -1631,8 +1730,12 @@ export function JobsPage() {
 
   const handleBrowseDownloadDir = async () => {
     try {
-      const {open} = await import('@tauri-apps/plugin-dialog');
-      const selected = await open({directory: true, multiple: false});
+      const {openLocalDialog} = await import('../lib/localBrowse');
+      const selected = await openLocalDialog({
+        directory: true,
+        multiple: false,
+        currentPath: downloadLocalDir,
+      });
       const path = selectedDialogPath(selected);
       if (path) setDownloadLocalDir(path);
     } catch {
@@ -2567,6 +2670,110 @@ export function JobsPage() {
         )}
       </div>
 
+      {/* 1.5. Failure Log Card (shown when job failed) */}
+      {job && displayMeta.status_reconciled === 'failed' && (() => {
+        const jobError = String(job?.error || '').trim();
+        const exitCode = job?.exit_code;
+        const hasExitCode = exitCode !== undefined && exitCode !== null && Number(exitCode) !== 0;
+        const copyPayload = [
+          jobError ? `Error: ${jobError}` : '',
+          failedEventErrors.length > 0 ? failedEventErrors.join('\n') : '',
+          outputText ? outputText : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        return (
+          <Card className="flex-none rounded-lg border-cursor-semantic-error/40 bg-cursor-surface-card p-3.5 shadow-none">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-expanded={failureLogExpanded}
+                onClick={() => setFailureLogExpanded((prev) => !prev)}
+                className="flex items-center gap-1.5 bg-transparent border-none p-0 text-left cursor-pointer"
+              >
+                <ChevronRight
+                  className={`h-4 w-4 text-cursor-muted transition-transform ${
+                    failureLogExpanded ? 'rotate-90' : ''
+                  }`}
+                />
+                <AlertTriangle className="h-4 w-4 text-cursor-semantic-error flex-none" />
+                <CardTitle className="font-semibold text-sm text-cursor-ink">Failure Log</CardTitle>
+                {hasExitCode && (
+                  <Badge variant="error" className="ml-1 px-1.5 py-0 text-2xs font-semibold">
+                    Exit code: {String(exitCode)}
+                  </Badge>
+                )}
+              </button>
+              <div className="flex items-center gap-1.5 flex-none">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleCopy('failureLog', copyPayload)}
+                  disabled={!copyPayload}
+                  className="h-7 px-2 text-xs text-cursor-body hover:text-cursor-ink cursor-pointer"
+                  title="Copy failure log"
+                >
+                  {copiedField === 'failureLog' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 mr-1 text-cursor-semantic-success" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 mr-1" /> Copy
+                    </>
+                  )}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => selectedJobId && void fetchFailureLog(selectedJobId, job)}
+                  disabled={isLoadingFailureLog || !selectedJobId}
+                  className="h-7 px-2 text-xs text-cursor-body hover:text-cursor-ink cursor-pointer"
+                  title="Refresh failure log"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 mr-1 ${isLoadingFailureLog ? 'animate-spin' : ''}`}
+                  />
+                  Refresh
+                </Button>
+              </div>
+            </div>
+
+            {failureLogExpanded && (
+              <div className="mt-2.5 flex flex-col gap-2">
+                {jobError && (
+                  <div className="rounded-md border border-cursor-semantic-error/30 bg-cursor-semantic-error/10 px-3 py-2 text-xs text-cursor-semantic-error break-words">
+                    {jobError}
+                  </div>
+                )}
+                {failedEventErrors.length > 0 && !outputText.trim() && (
+                  <div className="rounded-md border border-cursor-semantic-error/25 bg-cursor-semantic-error/5 px-3 py-2 text-xs text-cursor-ink space-y-1">
+                    {failedEventErrors.map((msg, idx) => (
+                      <div key={idx} className="break-words">
+                        • {msg}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <pre
+                  ref={failureLogPreRef}
+                  className="m-0 max-h-72 overflow-auto rounded-md border border-cursor-hairline bg-cursor-canvas-soft p-3 font-mono text-2xs leading-relaxed text-cursor-ink whitespace-pre-wrap break-words"
+                >
+                  {isLoadingFailureLog && !outputText
+                    ? 'Loading failure log...'
+                    : failureLogError && !outputText
+                      ? `Could not load job log: ${failureLogError}`
+                      : outputText
+                        ? outputText
+                        : 'No job log output recorded (run.log / launcher.log not found or empty).'}
+                </pre>
+              </div>
+            )}
+          </Card>
+        );
+      })()}
+
       {/* 2. Batch Subjects Card */}
       {job ? (
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border-cursor-hairline bg-cursor-surface-card p-0 shadow-none">
@@ -3128,6 +3335,7 @@ export function JobsPage() {
                   subjectId={modalSubject.subject_id}
                   inputFile={modalSubject.input_file}
                   remotePayload={buildRemotePayload(formValues)}
+                  defaultExpanded={modalSubject.status === 'failed'}
                 />
               </div>
             </div>

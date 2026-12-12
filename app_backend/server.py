@@ -133,6 +133,7 @@ class AppBackendRequestHandler(BaseHTTPRequestHandler):
                     _query_string(query, "job_id"),
                     offset=_query_int(query, "offset", 0),
                     max_bytes=_query_int(query, "max_bytes", 65536),
+                    tail=_query_string(query, "tail").lower() in ("1", "true", "yes"),
                 ),
             )
             return
